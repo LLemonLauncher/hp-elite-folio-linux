@@ -1,0 +1,673 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+// Device Tree for HP Elite Folio (Qualcomm SC8180X)
+/dts-v1/;
+#include "sc8180x.dtsi"
+
+/ {
+    model = "HP Elite Folio";
+    compatible = "hp,elite-folio", "qcom,sc8180x";
+
+    boot-display-hold {
+        compatible = "folio,keep-rpmh-boot-state";
+        power-domains = <&rpmhpd 6>;
+        clocks = <&rpmhcc RPMH_CXO_CLK>;
+        interconnects = <&aggre1_noc MASTER_USB3 0 &mc_virt SLAVE_EBI_CH0 0>, <&gem_noc MASTER_AMPSS_M0 0 &config_noc SLAVE_USB3 0>, <&aggre1_noc MASTER_USB3_1 0 &mc_virt SLAVE_EBI_CH0 0>, <&gem_noc MASTER_AMPSS_M0 0 &config_noc SLAVE_USB3_1 0>, <&mmss_noc MASTER_MDP_PORT0 QCOM_ICC_TAG_ALWAYS &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>, <&mmss_noc MASTER_MDP_PORT1 QCOM_ICC_TAG_ALWAYS &mc_virt SLAVE_EBI_CH0 QCOM_ICC_TAG_ALWAYS>, <&gem_noc MASTER_AMPSS_M0 QCOM_ICC_TAG_ALWAYS &config_noc SLAVE_DISPLAY_CFG QCOM_ICC_TAG_ALWAYS>, <&qup_virt MASTER_QUP_CORE_0 0 &qup_virt SLAVE_QUP_CORE_0 0>, <&gem_noc MASTER_AMPSS_M0 0 &config_noc SLAVE_QUP_0 0>, <&aggre2_noc MASTER_QUP_0 0 &mc_virt SLAVE_EBI_CH0 0>, <&qup_virt MASTER_QUP_CORE_0 0 &qup_virt SLAVE_QUP_CORE_0 0>, <&gem_noc MASTER_AMPSS_M0 0 &config_noc SLAVE_QUP_0 0>, <&aggre2_noc MASTER_QUP_0 0 &mc_virt SLAVE_EBI_CH0 0>, <&aggre2_noc MASTER_PCIE 0 &mc_virt SLAVE_EBI_CH0 0>, <&gem_noc MASTER_AMPSS_M0 0 &config_noc SLAVE_PCIE_0 0>, <&qup_virt MASTER_QUP_CORE_2 0 &qup_virt SLAVE_QUP_CORE_2 0>, <&gem_noc MASTER_AMPSS_M0 0 &config_noc SLAVE_QUP_2 0>, <&aggre2_noc MASTER_QUP_2 0 &mc_virt SLAVE_EBI_CH0 0>, <&aggre2_noc MASTER_PCIE_2 0 &mc_virt SLAVE_EBI_CH0 0>, <&gem_noc MASTER_AMPSS_M0 0 &config_noc SLAVE_PCIE_2 0>;
+        status = "okay";
+    };
+
+    boot-mx-hold {
+        compatible = "folio,keep-rpmh-boot-state";
+        power-domains = <&rpmhpd 9>;
+        status = "okay";
+    };
+
+    vreg_edp_panel: regulator-edp-panel {
+        compatible = "regulator-fixed";
+        regulator-name = "VREG_EDP_PANEL_BOOT";
+        regulator-min-microvolt = <3300000>;
+        regulator-max-microvolt = <3300000>;
+        regulator-always-on;
+        regulator-boot-on;
+    };
+
+    folio_backlight: backlight {
+        compatible = "pwm-backlight";
+        pwms = <&folio_lpg 4 1000000>;
+        power-supply = <&vreg_edp_panel>;
+        brightness-levels = <0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100>;
+        default-brightness-level = <80>;
+        status = "okay";
+    };
+
+    gpio-keys {
+        compatible = "gpio-keys";
+        pinctrl-names = "default";
+        pinctrl-0 = <&hall_int_active_state>;
+
+        lid-switch {
+            label = "Lid Switch";
+            gpios = <&tlmm 121 1>; /* GPIO_ACTIVE_LOW (DSDT LIDR: 1=open, 0=closed) */
+            linux,input-type = <5>; /* EV_SW */
+            linux,code = <0>; /* SW_LID */
+            debounce-interval = <50>;
+            wakeup-source;
+        };
+    };
+
+    vreg_nvme_3p3: regulator-nvme-3p3 {
+        compatible = "regulator-fixed";
+        regulator-name = "VREG_NVME_3P3";
+        regulator-min-microvolt = <3300000>;
+        regulator-max-microvolt = <3300000>;
+        gpio = <&tlmm 53 0>; /* GPIO_ACTIVE_HIGH (DSDT PEP0 PCI2: 0x35) */
+        enable-active-high;
+        startup-delay-us = <50000>; /* DSDT PEP0 PCI2 DELAY 0x32 (50ms) */
+        pinctrl-names = "default";
+        pinctrl-0 = <&nvme_3p3_en_state>;
+        regulator-boot-on;
+        regulator-always-on;
+    };
+};
+
+&{/reserved-memory} {
+    /delete-node/ reserved@9d400000;
+    /delete-node/ reserved@9f800000;
+
+    reserved@8b700000 {
+        reg = <0x0 0x8b700000 0x0 0xf400000>;
+        no-map;
+    };
+
+    folio_zap_mem: gpu-region@9b000000 {
+        reg = <0x0 0x9b000000 0x0 0x2000>;
+        no-map;
+    };
+};
+
+&{/soc@0/rsc@18200000} {
+    regulators-0 {
+        compatible = "qcom,pmc8180-rpmh-regulators";
+        qcom,pmic-id = "a";
+        vdd-l7-l12-l14-l15-supply = <&folio_a_smps5>;
+        folio_a_smps5: smps5 {
+            regulator-min-microvolt = <2040000>;
+            regulator-max-microvolt = <2100000>;
+            regulator-boot-on;
+        };
+        folio_a_ldo12: ldo12 {
+            regulator-min-microvolt = <1800000>;
+            regulator-max-microvolt = <1800000>;
+            regulator-boot-on;
+            regulator-initial-mode = <3>;
+        };
+    };
+    regulators-1 {
+        compatible = "qcom,pmc8180c-rpmh-regulators";
+        qcom,pmic-id = "c";
+        vdd-l2-l3-supply = <&folio_c_smps6>;
+        folio_c_bob: bob {
+            regulator-min-microvolt = <3296000>;
+            regulator-max-microvolt = <3350000>;
+            regulator-boot-on;
+        };
+        folio_c_smps6: smps6 {
+            regulator-min-microvolt = <1350000>;
+            regulator-max-microvolt = <1372000>;
+            regulator-boot-on;
+        };
+        folio_c_ldo3: ldo3 {
+            regulator-min-microvolt = <1200000>;
+            regulator-max-microvolt = <1200000>;
+            regulator-boot-on;
+            regulator-initial-mode = <3>;
+        };
+    };
+    regulators-2 {
+        compatible = "qcom,pmc8180-rpmh-regulators";
+        qcom,pmic-id = "e";
+        vdd-l3-l4-l5-l18-supply = <&folio_e_smps4>;
+        vdd-l13-l16-l17-supply = <&folio_c_bob>;
+        folio_e_smps4: smps4 {
+            regulator-min-microvolt = <992000>;
+            regulator-max-microvolt = <992000>;
+            regulator-boot-on;
+        };
+        folio_e_ldo16: ldo16 {
+            regulator-min-microvolt = <3072000>;
+            regulator-max-microvolt = <3072000>;
+            regulator-boot-on;
+            regulator-initial-mode = <3>;
+        };
+        folio_e_ldo5: ldo5 {
+            regulator-min-microvolt = <880000>;
+            regulator-max-microvolt = <880000>;
+            regulator-boot-on;
+            regulator-initial-mode = <3>;
+        };
+    };
+};
+
+&tlmm {
+    gpio-reserved-ranges = <0 10>, <11 13>, <25 10>, <37 16>, <54 44>, <100 14>, <116 5>, <123 52>, <178 13>;
+    status = "okay";
+
+    edp_hpd_active: edp-hpd-active-state {
+        pins = "gpio10";
+        function = "edp_hot";
+    };
+
+    pcie0_default_state: pcie0-default-state {
+        clkreq-pins {
+            pins = "gpio36";
+            function = "pci_e0";
+            drive-strength = <2>;
+            bias-pull-up;
+        };
+        reset-n-pins {
+            pins = "gpio35";
+            function = "gpio";
+            drive-strength = <2>;
+            bias-disable;
+        };
+    };
+
+    i2c1_active: i2c1-active-state {
+        pins = "gpio114", "gpio115";
+        function = "qup1";
+        drive-strength = <2>;
+        bias-disable;
+    };
+
+    i2c7_active: i2c7-active-state {
+        pins = "gpio98", "gpio99";
+        function = "qup7";
+        drive-strength = <2>;
+        bias-pull-up;
+    };
+
+    kb_int_default: kb-int-default-state {
+        pins = "gpio177";
+        function = "gpio";
+        bias-pull-up;
+    };
+
+    tp_int_default: tp-int-default-state {
+        pins = "gpio24";
+        function = "gpio";
+        bias-pull-up;
+    };
+
+    ts_int_default: ts-int-default-state {
+        pins = "gpio122";
+        function = "gpio";
+        bias-pull-up;
+    };
+
+    hall_int_active_state: hall-int-active-state {
+        pins = "gpio121";
+        function = "gpio";
+        bias-disable;
+    };
+
+    nvme_3p3_en_state: nvme-3p3-en-state {
+        pins = "gpio53";
+        function = "gpio";
+        drive-strength = <2>;
+        bias-pull-up;
+    };
+
+    pcie2_default_state: pcie2-default-state {
+        clkreq-pins {
+            pins = "gpio176";
+            function = "pci_e2";
+            drive-strength = <2>;
+            bias-pull-up;
+        };
+        reset-n-pins {
+            pins = "gpio175";
+            function = "gpio";
+            drive-strength = <2>;
+            bias-disable;
+        };
+    };
+};
+
+// SPMI PMIC Arbiter + PMC8180C LPG (Hardware PWM Backlight, ch4 @ 1000 Hz)
+&{/soc@0/spmi@c440000} {
+    status = "okay";
+
+    pmic@5 {
+        compatible = "qcom,pmc8180c", "qcom,spmi-pmic";
+        reg = <0x5 0x0>;
+
+        folio_lpg: pwm {
+            compatible = "qcom,pmc8180c-lpg";
+            #pwm-cells = <2>;
+            status = "okay";
+        };
+    };
+};
+
+&{/soc@0/phy@1c06000} {
+    compatible = "qcom,sm8150-qmp-gen3x1-pcie-phy";
+    vdda-phy-supply = <&folio_e_ldo5>;
+    vdda-pll-supply = <&folio_c_ldo3>;
+    status = "okay";
+};
+
+&{/soc@0/phy@1c1c000} {
+    vdda-phy-supply = <&folio_e_ldo5>;
+    vdda-pll-supply = <&folio_c_ldo3>;
+    status = "okay";
+};
+
+&{/soc@0/phy@88e2000} {
+    vdda-pll-supply = <&folio_e_ldo5>;
+    vdda18-supply = <&folio_a_ldo12>;
+    vdda33-supply = <&folio_e_ldo16>;
+    status = "okay";
+};
+
+&{/soc@0/phy@88e3000} {
+    vdda-pll-supply = <&folio_e_ldo5>;
+    vdda18-supply = <&folio_a_ldo12>;
+    vdda33-supply = <&folio_e_ldo16>;
+    status = "okay";
+};
+
+&{/soc@0/phy@88e8000} {
+    vdda-phy-supply = <&folio_c_ldo3>;
+    vdda-pll-supply = <&folio_e_ldo5>;
+    status = "okay";
+};
+
+&{/soc@0/phy@88ed000} {
+    vdda-phy-supply = <&folio_c_ldo3>;
+    vdda-pll-supply = <&folio_e_ldo5>;
+    status = "okay";
+};
+
+&{/soc@0/phy@aec2a00} {
+    vdda-phy-supply = <&folio_c_ldo3>;
+    vdda-pll-supply = <&folio_e_ldo5>;
+    clocks = <&dispcc DISP_CC_MDSS_EDP_AUX_CLK>,
+             <&dispcc DISP_CC_MDSS_AHB_CLK>,
+             <&rpmhcc RPMH_CXO_CLK>;
+    clock-names = "aux", "cfg_ahb", "ref";
+    status = "okay";
+};
+
+&{/soc@0/usb@a6f8800} { status = "okay"; };
+&{/soc@0/usb@a6f8800/usb@a600000} { dr_mode = "host"; };
+&{/soc@0/usb@a8f8800} { status = "okay"; };
+&{/soc@0/usb@a8f8800/usb@a800000} { dr_mode = "host"; };
+
+&{/soc@0/mdss@ae00000} { status = "okay"; };
+&{/soc@0/mdss@ae00000/mdp@ae01000} { status = "okay"; };
+&{/soc@0/gmu@2c6a000} { status = "okay"; };
+
+&{/soc@0/mdss@ae00000/displayport-controller@ae9a000} {
+    data-lanes = <0 1>;
+    pinctrl-names = "default";
+    pinctrl-0 = <&edp_hpd_active>;
+    status = "okay";
+
+    ports {
+        port@1 {
+            reg = <1>;
+            edp_out: endpoint {
+                remote-endpoint = <&edp_panel_in>;
+            };
+        };
+    };
+
+    aux-bus {
+        panel {
+            compatible = "edp-panel";
+            no-hpd;
+            rotation = <180>;
+            power-supply = <&vreg_edp_panel>;
+            backlight = <&folio_backlight>;
+
+            port {
+                edp_panel_in: endpoint {
+                    remote-endpoint = <&edp_out>;
+                };
+            };
+        };
+    };
+};
+
+&{/soc@0/gpu@2c00000} {
+    status = "okay";
+    zap-shader {
+        memory-region = <&folio_zap_mem>;
+        firmware-name = "qcom/hp/elite-folio/qcdxkmsuc8180.mbn";
+    };
+};
+
+&{/soc@0/pcie@1c00000} {
+    num-lanes = <1>;
+    perst-gpios = <&tlmm 35 1>;
+    pinctrl-names = "default";
+    pinctrl-0 = <&pcie0_default_state>;
+    status = "okay";
+};
+
+// Native Internal NVMe SSD on PCI2 (/soc@0/pcie@1c18000, PCIe Gen3 x2 via 2-lane QMP PHY 1c1c000)
+&{/soc@0/pcie@1c18000} {
+    num-lanes = <2>;
+    perst-gpios = <&tlmm 175 1>; /* GPIO_ACTIVE_LOW (DSDT QPPX: 0x00AF) */
+    pinctrl-names = "default";
+    pinctrl-0 = <&pcie2_default_state>;
+    vddpe-3v3-supply = <&vreg_nvme_3p3>;
+    status = "okay";
+};
+
+&{/soc@0/geniqup@8c0000} { status = "okay"; };
+
+&{/soc@0/geniqup@8c0000/i2c@884000} {
+    clock-frequency = <400000>;
+    pinctrl-names = "default";
+    pinctrl-0 = <&i2c1_active>;
+    status = "okay";
+
+    touchscreen@a {
+        compatible = "hid-over-i2c";
+        reg = <0xa>;
+        hid-descr-addr = <0x0001>;
+        interrupts-extended = <&tlmm 122 8>;
+        pinctrl-names = "default";
+        pinctrl-0 = <&ts_int_default>;
+    };
+};
+
+&{/soc@0/geniqup@8c0000/i2c@89c000} {
+    clock-frequency = <400000>;
+    pinctrl-names = "default";
+    pinctrl-0 = <&i2c7_active>;
+    status = "okay";
+
+    keyboard@5 {
+        compatible = "hid-over-i2c";
+        reg = <0x05>;
+        hid-descr-addr = <0x0020>;
+        interrupts-extended = <&tlmm 177 8>;
+        pinctrl-names = "default";
+        pinctrl-0 = <&kb_int_default>;
+    };
+
+    touchpad@2c {
+        compatible = "hid-over-i2c";
+        reg = <0x2c>;
+        hid-descr-addr = <0x0020>;
+        interrupts-extended = <&tlmm 24 8>;
+        pinctrl-names = "default";
+        pinctrl-0 = <&tp_int_default>;
+    };
+};
+
+// CPUFreq HW + L3 interconnect providers (proven since 3.65)
+&{/soc@0/cpufreq@18323000} { status = "okay"; };
+&{/soc@0/interconnect@18321000} { status = "okay"; };
+
+// HP IC17 (QUPv3 wrapper 2 / i2c19 @ 0x00c88000): Native SBS Smart Battery at 0x0b (100 kHz)
+&{/soc@0/geniqup@cc0000} { status = "okay"; };
+
+&{/soc@0/geniqup@cc0000/i2c@c88000} {
+    clock-frequency = <100000>;
+    status = "okay";
+
+    battery@b {
+        compatible = "sbs,sbs-battery";
+        reg = <0x0b>;
+        sbs,i2c-retry-count = <3>;
+        sbs,poll-retry-count = <5>;
+    };
+};
+
+// Native SC8180X Thermal Sensors (TSENS0/TSENS1) + Active CPU Passive Throttling (85 C)
+&{/soc@0/thermal-sensor@c263000} { status = "okay"; };
+&{/soc@0/thermal-sensor@c265000} { status = "okay"; };
+&{/thermal-zones} { status = "okay"; };
+&{/thermal-zones/cluster0-thermal} {
+    polling-delay-passive = <250>;
+    trips {
+        folio_cluster0_thermal_passive: folio-passive {
+            temperature = <85000>;
+            hysteresis = <5000>;
+            type = "passive";
+        };
+    };
+    cooling-maps {
+        folio-map-passive {
+            trip = <&folio_cluster0_thermal_passive>;
+            cooling-device = <&CPU0 0xffffffff 0xffffffff>;
+        };
+    };
+};
+&{/thermal-zones/cluster1-thermal} {
+    polling-delay-passive = <250>;
+    trips {
+        folio_cluster1_thermal_passive: folio-passive {
+            temperature = <85000>;
+            hysteresis = <5000>;
+            type = "passive";
+        };
+    };
+    cooling-maps {
+        folio-map-passive {
+            trip = <&folio_cluster1_thermal_passive>;
+            cooling-device = <&CPU4 0xffffffff 0xffffffff>;
+        };
+    };
+};
+&{/thermal-zones/cpu0-thermal} {
+    polling-delay-passive = <250>;
+    trips {
+        folio_cpu0_thermal_passive: folio-passive {
+            temperature = <85000>;
+            hysteresis = <5000>;
+            type = "passive";
+        };
+    };
+    cooling-maps {
+        folio-map-passive {
+            trip = <&folio_cpu0_thermal_passive>;
+            cooling-device = <&CPU0 0xffffffff 0xffffffff>;
+        };
+    };
+};
+&{/thermal-zones/cpu1-thermal} {
+    polling-delay-passive = <250>;
+    trips {
+        folio_cpu1_thermal_passive: folio-passive {
+            temperature = <85000>;
+            hysteresis = <5000>;
+            type = "passive";
+        };
+    };
+    cooling-maps {
+        folio-map-passive {
+            trip = <&folio_cpu1_thermal_passive>;
+            cooling-device = <&CPU0 0xffffffff 0xffffffff>;
+        };
+    };
+};
+&{/thermal-zones/cpu2-thermal} {
+    polling-delay-passive = <250>;
+    trips {
+        folio_cpu2_thermal_passive: folio-passive {
+            temperature = <85000>;
+            hysteresis = <5000>;
+            type = "passive";
+        };
+    };
+    cooling-maps {
+        folio-map-passive {
+            trip = <&folio_cpu2_thermal_passive>;
+            cooling-device = <&CPU0 0xffffffff 0xffffffff>;
+        };
+    };
+};
+&{/thermal-zones/cpu3-thermal} {
+    polling-delay-passive = <250>;
+    trips {
+        folio_cpu3_thermal_passive: folio-passive {
+            temperature = <85000>;
+            hysteresis = <5000>;
+            type = "passive";
+        };
+    };
+    cooling-maps {
+        folio-map-passive {
+            trip = <&folio_cpu3_thermal_passive>;
+            cooling-device = <&CPU0 0xffffffff 0xffffffff>;
+        };
+    };
+};
+&{/thermal-zones/cpu4-bottom-thermal} {
+    polling-delay-passive = <250>;
+    trips {
+        folio_cpu4_bottom_thermal_passive: folio-passive {
+            temperature = <85000>;
+            hysteresis = <5000>;
+            type = "passive";
+        };
+    };
+    cooling-maps {
+        folio-map-passive {
+            trip = <&folio_cpu4_bottom_thermal_passive>;
+            cooling-device = <&CPU4 0xffffffff 0xffffffff>;
+        };
+    };
+};
+&{/thermal-zones/cpu4-top-thermal} {
+    polling-delay-passive = <250>;
+    trips {
+        folio_cpu4_top_thermal_passive: folio-passive {
+            temperature = <85000>;
+            hysteresis = <5000>;
+            type = "passive";
+        };
+    };
+    cooling-maps {
+        folio-map-passive {
+            trip = <&folio_cpu4_top_thermal_passive>;
+            cooling-device = <&CPU4 0xffffffff 0xffffffff>;
+        };
+    };
+};
+&{/thermal-zones/cpu5-bottom-thermal} {
+    polling-delay-passive = <250>;
+    trips {
+        folio_cpu5_bottom_thermal_passive: folio-passive {
+            temperature = <85000>;
+            hysteresis = <5000>;
+            type = "passive";
+        };
+    };
+    cooling-maps {
+        folio-map-passive {
+            trip = <&folio_cpu5_bottom_thermal_passive>;
+            cooling-device = <&CPU4 0xffffffff 0xffffffff>;
+        };
+    };
+};
+&{/thermal-zones/cpu5-top-thermal} {
+    polling-delay-passive = <250>;
+    trips {
+        folio_cpu5_top_thermal_passive: folio-passive {
+            temperature = <85000>;
+            hysteresis = <5000>;
+            type = "passive";
+        };
+    };
+    cooling-maps {
+        folio-map-passive {
+            trip = <&folio_cpu5_top_thermal_passive>;
+            cooling-device = <&CPU4 0xffffffff 0xffffffff>;
+        };
+    };
+};
+&{/thermal-zones/cpu6-bottom-thermal} {
+    polling-delay-passive = <250>;
+    trips {
+        folio_cpu6_bottom_thermal_passive: folio-passive {
+            temperature = <85000>;
+            hysteresis = <5000>;
+            type = "passive";
+        };
+    };
+    cooling-maps {
+        folio-map-passive {
+            trip = <&folio_cpu6_bottom_thermal_passive>;
+            cooling-device = <&CPU4 0xffffffff 0xffffffff>;
+        };
+    };
+};
+&{/thermal-zones/cpu6-top-thermal} {
+    polling-delay-passive = <250>;
+    trips {
+        folio_cpu6_top_thermal_passive: folio-passive {
+            temperature = <85000>;
+            hysteresis = <5000>;
+            type = "passive";
+        };
+    };
+    cooling-maps {
+        folio-map-passive {
+            trip = <&folio_cpu6_top_thermal_passive>;
+            cooling-device = <&CPU4 0xffffffff 0xffffffff>;
+        };
+    };
+};
+&{/thermal-zones/cpu7-bottom-thermal} {
+    polling-delay-passive = <250>;
+    trips {
+        folio_cpu7_bottom_thermal_passive: folio-passive {
+            temperature = <85000>;
+            hysteresis = <5000>;
+            type = "passive";
+        };
+    };
+    cooling-maps {
+        folio-map-passive {
+            trip = <&folio_cpu7_bottom_thermal_passive>;
+            cooling-device = <&CPU4 0xffffffff 0xffffffff>;
+        };
+    };
+};
+&{/thermal-zones/cpu7-top-thermal} {
+    polling-delay-passive = <250>;
+    trips {
+        folio_cpu7_top_thermal_passive: folio-passive {
+            temperature = <85000>;
+            hysteresis = <5000>;
+            type = "passive";
+        };
+    };
+    cooling-maps {
+        folio-map-passive {
+            trip = <&folio_cpu7_top_thermal_passive>;
+            cooling-device = <&CPU4 0xffffffff 0xffffffff>;
+        };
+    };
+};
+
+&{/interconnect-camnoc-virt} { status = "disabled"; };
+&{/smp2p-cdsp} { status = "disabled"; };
+&{/smp2p-lpass} { status = "disabled"; };
+&{/smp2p-mpss} { status = "disabled"; };
+&{/smp2p-slpi} { status = "disabled"; };
+&{/soc@0/interconnect@1720000} { status = "disabled"; };
+&{/soc@0/lmh@18350800} { status = "disabled"; };
+&{/soc@0/lmh@18358800} { status = "disabled"; };
+&{/soc@0/mdss@ae00000/displayport-controller@ae90000} { status = "disabled"; };
+&{/soc@0/mdss@ae00000/displayport-controller@ae98000} { status = "disabled"; };
+&{/soc@0/mdss@ae00000/dsi-phy@ae94400} { status = "disabled"; };
+&{/soc@0/mdss@ae00000/dsi-phy@ae96400} { status = "disabled"; };
+&{/soc@0/mdss@ae00000/dsi@ae94000} { status = "disabled"; };
+&{/soc@0/mdss@ae00000/dsi@ae96000} { status = "disabled"; };
+&{/soc@0/remoteproc@4080000} { status = "disabled"; };
+&{/soc@0/timer@17c20000} { status = "disabled"; };

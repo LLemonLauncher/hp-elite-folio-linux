@@ -1,0 +1,36 @@
+[
+    {
+        "data": [
+            {
+                "connectorName": "eDP-1",
+                "mode": {
+                    "height": 1280,
+                    "refreshRate": 60003,
+                    "width": 1920
+                },
+                "scale": 1.0,
+                "transform": "Rotated180"
+            }
+        ],
+        "name": "outputs"
+    },
+    {
+        "data": [
+            {
+                "lidClosed": false,
+                "outputs": [
+                    {
+                        "enabled": true,
+                        "outputIndex": 0,
+                        "position": {
+                            "x": 0,
+                            "y": 0
+                        },
+                        "priority": 0
+                    }
+                ]
+            }
+        ],
+        "name": "setups"
+    }
+]

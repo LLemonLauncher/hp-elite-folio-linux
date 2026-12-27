@@ -1,0 +1,47 @@
+#!/bin/sh
+# Generates Device Tree GRUB menu entries for HP Elite Folio BEFORE stock 10_linux.
+set -e
+
+DTB="/boot/dtbs/sc8180x-hp-elite-folio.dtb"
+[ -f "$DTB" ] || exit 0
+
+prefix="/usr"
+exec_prefix="${prefix}"
+datarootdir="${prefix}/share"
+. "${datarootdir}/grub/grub-mkconfig_lib"
+
+ROOT_DEV="$(grub_probe --target=device / 2>/dev/null || true)"
+ROOT_UUID="$(grub_probe --device "$ROOT_DEV" --target=fs_uuid 2>/dev/null || true)"
+[ -n "$ROOT_UUID" ] || exit 0
+
+BOOT_DEV="$(grub_probe --target=device /boot 2>/dev/null || true)"
+REL_DTB="$(make_system_path_relative_to_its_root "$DTB")"
+
+for linux in $(ls -1vr /boot/vmlinuz-* 2>/dev/null); do
+    [ -f "$linux" ] || continue
+    ver="${linux#/boot/vmlinuz-}"
+    initrd=""
+    for cand in "/boot/initrd.img-${ver}" "/boot/initramfs-${ver}.img"; do
+        if [ -f "$cand" ]; then
+            initrd="$cand"
+            break
+        fi
+    done
+    rel_linux="$(make_system_path_relative_to_its_root "$linux")"
+    rel_initrd=""
+    [ -n "$initrd" ] && rel_initrd="$(make_system_path_relative_to_its_root "$initrd")"
+
+    cat <<EOF
+menuentry 'Debian GNU/Linux (HP Elite Folio DT, ${ver})' --class debian --class gnu-linux --class os {
+    insmod gzio
+    insmod part_gpt
+    insmod ext2
+EOF
+    prepare_grub_to_access_device "$BOOT_DEV" | sed 's/^/    /'
+    printf "    linux %s root=UUID=%s ro %s %s\n" "$rel_linux" "$ROOT_UUID" "${GRUB_CMDLINE_LINUX}" "${GRUB_CMDLINE_LINUX_DEFAULT}"
+    if [ -n "$rel_initrd" ]; then
+        printf "    initrd %s\n" "$rel_initrd"
+    fi
+    printf "    devicetree %s\n" "$REL_DTB"
+    echo "}"
+done

@@ -1,0 +1,10 @@
+/etc/default/grub.d/90-hp-elite-folio.cfg
+/etc/grub.d/09_hp_elite_folio
+/etc/modules-load.d/hp-elite-folio.conf
+/etc/modprobe.d/hp-elite-folio.conf
+/etc/environment.d/60-hp-elite-folio.conf
+/etc/xdg/plasma-workspace/env/60-hp-elite-folio.sh
+/etc/fonts/conf.d/65-hp-elite-folio-subpixel.conf
+/etc/xdg/kcminputrc
+/etc/sddm.conf.d/50-hp-elite-folio.conf
+/etc/X11/xorg.conf.d/25-hp-elite-folio.conf

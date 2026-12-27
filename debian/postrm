@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    remove|purge)
+        rm -f /boot/dtbs/sc8180x-hp-elite-folio.dtb
+        if [ -x /usr/sbin/update-initramfs ] && [ -z "${DPKG_ROOT:-}" ]; then
+            update-initramfs -u || true
+        fi
+        if [ -x /usr/sbin/update-grub ] && [ -d /boot/grub ] && [ -z "${DPKG_ROOT:-}" ]; then
+            update-grub || true
+        fi
+        ;;
+esac
+exit 0

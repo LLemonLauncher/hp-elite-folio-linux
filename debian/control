@@ -1,0 +1,13 @@
+Package: hp-elite-folio-support
+Version: 4.0.0
+Section: admin
+Priority: optional
+Architecture: arm64
+Maintainer: HP Elite Folio Linux Contributors <noreply@github.com>
+Depends: initramfs-tools, grub-efi-arm64 | grub2-common, coreutils, util-linux
+Recommends: firmware-qcom-soc, firmware-atheros
+Description: Hardware enablement package for HP Elite Folio (SC8180X)
+ Installs the verified Device Tree, initramfs module hook, GRUB devicetree
+ boot entry generator, Freedreno/Wayland environment tweaks, Wacom pen/touch
+ orientation defaults, and read-only Windows ZAP firmware extractor for the
+ HP Elite Folio running Debian 13 (Trixie) ARM64.

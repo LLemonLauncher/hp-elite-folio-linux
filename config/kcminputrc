@@ -1,0 +1,10 @@
+[Libinput][1386][18810][Wacom HID 497A Pen]
+OutputName=eDP-1
+LeftHanded=true
+
+[Libinput][1386][18810][Wacom HID 497A Finger]
+OutputName=eDP-1
+Orientation=8
+
+[Libinput][1739][52596][hid-over-i2c 06CB:CD74 Touchpad]
+NaturalScroll=true

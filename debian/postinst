@@ -1,0 +1,31 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    configure)
+        mkdir -p /boot/dtbs
+        cp -f /usr/share/hp-elite-folio/sc8180x-hp-elite-folio.dtb /boot/dtbs/sc8180x-hp-elite-folio.dtb
+        chmod 0644 /boot/dtbs/sc8180x-hp-elite-folio.dtb
+
+        if id -u sddm >/dev/null 2>&1; then
+            mkdir -p /var/lib/sddm/.config
+            if [ ! -f /var/lib/sddm/.config/kwinoutputconfig.json ]; then
+                cp /usr/share/hp-elite-folio/sddm-kwinoutputconfig.json /var/lib/sddm/.config/kwinoutputconfig.json
+            fi
+            chown -R sddm:sddm /var/lib/sddm/.config
+            chmod 0644 /var/lib/sddm/.config/kwinoutputconfig.json
+        fi
+
+        if [ ! -f /lib/firmware/qcom/hp/elite-folio/qcdxkmsuc8180.mbn ]; then
+            echo "NOTE: Run 'sudo folio-extract-firmware' to extract qcdxkmsuc8180.mbn (Adreno 680 ZAP shader) read-only from your Windows partition."
+        fi
+
+        if [ -x /usr/sbin/update-initramfs ] && [ -z "${DPKG_ROOT:-}" ]; then
+            update-initramfs -u || true
+        fi
+        if [ -x /usr/sbin/update-grub ] && [ -d /boot/grub ] && [ -z "${DPKG_ROOT:-}" ]; then
+            update-grub || true
+        fi
+        ;;
+esac
+exit 0
