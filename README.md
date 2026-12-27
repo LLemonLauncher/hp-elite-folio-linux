@@ -30,7 +30,7 @@ USB image (~350-450 MB, fits on any **1 GB+ USB stick**).
 
 ```sh
 sudo apt update
-sudo apt install -y mmdebstrap qemu-user-static squashfs-tools grub-efi-arm64-bin \
+sudo apt install -y mmdebstrap qemu-user-static squashfs-tools \
                     dosfstools e2fsprogs parted gdisk cpp device-tree-compiler dpkg-dev make git
 git clone https://github.com/LLemonLauncher/hp-elite-folio-linux.git
 cd hp-elite-folio-linux

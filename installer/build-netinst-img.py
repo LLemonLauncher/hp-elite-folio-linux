@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a lean (~320-450 MB) bootable ARM64 Net-Install USB image for HP Elite Folio.
 
-Runs on an x86_64 or arm64 Debian/Ubuntu host (requires root for mmdebstrap/mount):
+Runs on an x86_64 or arm64 Debian/Ubuntu host (NO multiarch arm64 setup required!):
   sudo python3 installer/build-netinst-img.py
 
 Output:
@@ -28,10 +28,12 @@ DTB_PATH = BUILD_DIR / 'sc8180x-hp-elite-folio.dtb'
 
 LIVE_PACKAGES = [
     'systemd-sysv', 'udev', 'kmod', 'dbus', 'busybox-static',
-    'linux-image-arm64', 'firmware-atheros', 'wireless-regdb', 'rfkill',
-    'network-manager', 'wpasupplicant', 'debootstrap', 'whiptail',
-    'parted', 'gdisk', 'dosfstools', 'e2fsprogs', 'util-linux', 'mount',
-    'curl', 'ca-certificates', 'iproute2', 'iputils-ping',
+    'linux-image-arm64', 'grub-efi-arm64-bin',
+    'firmware-atheros', 'wireless-regdb', 'rfkill',
+    'network-manager', 'wpasupplicant',
+    'debootstrap', 'debian-archive-keyring', 'gpgv', 'xz-utils', 'zstd',
+    'whiptail', 'parted', 'gdisk', 'dosfstools', 'e2fsprogs',
+    'util-linux', 'mount', 'curl', 'ca-certificates', 'iproute2', 'iputils-ping',
     'console-setup', 'kbd', 'fonts-terminus', 'less', 'nano',
 ]
 
@@ -153,7 +155,6 @@ def check_host_tools():
     needed = {
         'mmdebstrap': 'mmdebstrap',
         'mksquashfs': 'squashfs-tools',
-        'grub-mkimage': 'grub-common',
         'sgdisk': 'gdisk',
         'mkfs.vfat': 'dosfstools',
     }
@@ -161,8 +162,6 @@ def check_host_tools():
     for exe, pkg in needed.items():
         if not shutil.which(exe):
             missing_pkgs.append(pkg)
-    if not Path('/usr/lib/grub/arm64-efi').is_dir():
-        missing_pkgs.append('grub-efi-arm64-bin')
     if os.uname().machine != 'aarch64':
         if not (shutil.which('qemu-aarch64-static') or shutil.which('qemu-aarch64')):
             missing_pkgs.append('qemu-user-static')
@@ -274,6 +273,37 @@ def build_live_initrd(rootfs_dir):
     return buf.getvalue(), mod_root.name, len(ko_names)
 
 
+def build_grub_efi(rootfs_dir, dst_efi):
+    """Build BOOTAA64.EFI using arm64 GRUB modules bootstrapped inside rootfs_dir
+    (zero host multiarch arm64 packages required!)."""
+    grub_dir = rootfs_dir / 'usr/lib/grub/arm64-efi'
+    require(grub_dir.is_dir(), 'grub-efi-arm64-bin modules missing inside live rootfs')
+    wanted = [
+        'part_gpt', 'part_msdos', 'fat', 'normal', 'boot', 'linux', 'fdt',
+        'configfile', 'search', 'search_label', 'search_fs_uuid',
+        'echo', 'test', 'loadenv', 'gzio', 'all_video', 'efi_gop',
+        'font', 'gfxterm', 'minicmd', 'ls', 'help', 'reboot', 'halt',
+    ]
+    mods = [m for m in wanted if (grub_dir / (m + '.mod')).is_file()]
+    require(len(mods) >= 10, 'Too few GRUB arm64-efi modules found in ' + str(grub_dir))
+
+    # Prefer host grub-mkimage (fast native execution), fall back to arm64 chroot grub-mkimage
+    host_mk = shutil.which('grub-mkimage')
+    if host_mk:
+        r = sp.run([
+            host_mk, '-O', 'arm64-efi', '-d', str(grub_dir),
+            '-p', '/boot/grub', '-o', str(dst_efi),
+        ] + mods, stdout=sp.PIPE, stderr=sp.PIPE, text=True)
+        if r.returncode == 0 and dst_efi.is_file() and dst_efi.stat().st_size > 10000:
+            return
+    sp.run([
+        'chroot', str(rootfs_dir), '/usr/bin/grub-mkimage',
+        '-O', 'arm64-efi', '-d', '/usr/lib/grub/arm64-efi',
+        '-p', '/boot/grub', '-o', '/tmp/BOOTAA64.EFI',
+    ] + mods, check=True)
+    shutil.move(str(rootfs_dir / 'tmp/BOOTAA64.EFI'), str(dst_efi))
+
+
 def customize_live_rootfs(rootfs_dir):
     # 1. Keep only QCA6390 Wi-Fi firmware + regulatory.db inside live SquashFS so image stays <= 450 MB
     fw_root = rootfs_dir / 'usr/lib/firmware'
@@ -293,8 +323,8 @@ def customize_live_rootfs(rootfs_dir):
                 else:
                     child.unlink(missing_ok=True)
 
-    # 2. Clean boot/apt/doc caches from SquashFS (kernel boots directly from FAT32 /boot/vmlinuz)
-    for sub in ('boot', 'var/cache/apt/archives', 'var/lib/apt/lists', 'usr/share/doc', 'usr/share/man'):
+    # 2. Remove boot, grub modules (already compiled into BOOTAA64.EFI), apt caches & docs from SquashFS
+    for sub in ('boot', 'usr/lib/grub', 'var/cache/apt/archives', 'var/lib/apt/lists', 'usr/share/doc', 'usr/share/man'):
         p = rootfs_dir / sub
         if p.is_dir():
             for c in list(p.iterdir()):
@@ -331,21 +361,6 @@ def customize_live_rootfs(rootfs_dir):
     )
 
 
-def build_grub_efi(dst_efi):
-    grub_dir = Path('/usr/lib/grub/arm64-efi')
-    wanted = [
-        'part_gpt', 'part_msdos', 'fat', 'normal', 'boot', 'linux', 'fdt',
-        'configfile', 'search', 'search_label', 'search_fs_uuid',
-        'echo', 'test', 'loadenv', 'gzio', 'all_video', 'efi_gop',
-        'font', 'gfxterm', 'minicmd', 'ls', 'help', 'reboot', 'halt',
-    ]
-    mods = [m for m in wanted if (grub_dir / (m + '.mod')).is_file()]
-    sp.run([
-        'grub-mkimage', '-O', 'arm64-efi', '-d', str(grub_dir),
-        '-p', '/boot/grub', '-o', str(dst_efi),
-    ] + mods, check=True)
-
-
 def main():
     parser = argparse.ArgumentParser(description='Build bootable HP Elite Folio Debian 13 ARM64 Net-Install USB image.')
     parser.add_argument('-o', '--output', default=str(DEFAULT_OUT), help='Output raw .img file')
@@ -379,10 +394,11 @@ def main():
             'trixie', str(rootfs), '-',
         ], input=sources, text=True, check=True)
 
-        print('[2/5] Extracting ARM64 kernel and building lean Folio live initrd...', flush=True)
+        print('[2/5] Extracting ARM64 kernel, building BOOTAA64.EFI & lean Folio live initrd...', flush=True)
         vmlinuz_cands = sorted((rootfs / 'boot').glob('vmlinuz-*'))
         require(len(vmlinuz_cands) >= 1, 'No vmlinuz-* found in live rootfs /boot')
         shutil.copy2(vmlinuz_cands[-1], esp_tree / 'boot/vmlinuz')
+        build_grub_efi(rootfs, esp_tree / 'EFI/BOOT/BOOTAA64.EFI')
         initrd_bytes, kver, n_mods = build_live_initrd(rootfs)
         (esp_tree / 'boot/initrd.img').write_bytes(initrd_bytes)
         print('  Kernel: %s | Initrd: %.1f MiB (%d modules)' % (kver, len(initrd_bytes) / 1048576, n_mods))
@@ -394,8 +410,7 @@ def main():
         (esp_tree / 'live/FOLIO_NETINST').write_text('HP Elite Folio Net-Install v4.0.1\n', encoding='utf-8')
         print('  SquashFS size: %.1f MiB' % (sqfs.stat().st_size / 1048576))
 
-        print('[4/5] Building ARM64 UEFI GRUB & staging DTB/fallback .deb...', flush=True)
-        build_grub_efi(esp_tree / 'EFI/BOOT/BOOTAA64.EFI')
+        print('[4/5] Staging grub.cfg, DTB & fallback .deb...', flush=True)
         (esp_tree / 'boot/grub/grub.cfg').write_text(GRUB_CFG, encoding='utf-8')
         shutil.copy2(DTB_PATH, esp_tree / 'boot/sc8180x-hp-elite-folio.dtb')
         if fallback_debs:
