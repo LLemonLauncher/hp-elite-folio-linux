@@ -1,5 +1,5 @@
 PKG_NAME := hp-elite-folio-support
-PKG_VER  := 4.0.0
+PKG_VER  := 4.0.1
 ARCH     := arm64
 BUILD    := build
 STAGE    := $(BUILD)/pkg

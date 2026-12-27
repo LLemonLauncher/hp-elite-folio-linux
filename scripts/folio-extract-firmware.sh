@@ -58,9 +58,8 @@ trap cleanup EXIT INT TERM
 
 for part in $(lsblk -nrpo NAME,FSTYPE | awk '$2=="ntfs"{print $1}'); do
     echo "Scanning $part (read-only) for qcdxkmsuc8180.mbn..."
-    if mount -o ro "$part" "$TMP_MNT" 2>/dev/null; then
-        for f in "$TMP_MNT"/Windows/System32/DriverStore/FileRepository/*/qcdxkmsuc8180.mbn \
-                 "$TMP_MNT"/Windows/System32/drivers/qcdxkmsuc8180.mbn; do
+    if mount -t ntfs3 -o ro "$part" "$TMP_MNT" 2>/dev/null || mount -o ro "$part" "$TMP_MNT" 2>/dev/null; then
+        for f in "$TMP_MNT"/Windows/System32/DriverStore/FileRepository/*/qcdxkmsuc8180.mbn                  "$TMP_MNT"/Windows/System32/drivers/qcdxkmsuc8180.mbn; do
             if [ -f "$f" ] && install_if_valid "$f"; then
                 exit 0
             fi

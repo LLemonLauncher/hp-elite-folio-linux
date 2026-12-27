@@ -1,40 +1,80 @@
-# Linux Support for HP Elite Folio (Snapdragon 8cx Gen 2 / SC8180X)
+# Linux Support for HP Elite Folio (Qualcomm Snapdragon 8cx Gen 2 / SC8180X)
 
-Hardware enablement package (`hp-elite-folio-support`) and Device Tree for running
-**Debian 13 (Trixie) ARM64** natively in Device Tree mode on the **HP Elite Folio**.
+Device Tree, Debian 13 (Trixie) ARM64 hardware enablement package (`hp-elite-folio-support`),
+and Net-Install USB image builder for the **HP Elite Folio**.
 
-## Working Hardware (Tested on Debian 13, Linux 6.12 ARM64)
+## Working Hardware (Debian 13 ARM64, Linux 6.12)
 
-- **GPU & Display:** Adreno 680 hardware acceleration (`msm` / Freedreno), 1920x1280 eDP panel with 180-degree rotation
+- **GPU & Display:** Adreno 680 hardware acceleration (`msm` / Freedreno), 1920x1280 eDP panel (180-degree rotated)
 - **Backlight:** Hardware PWM backlight via PMC8180C LPG (`pwm-backlight`)
 - **Internal Storage:** Native NVMe SSD on PCIe2 (`1c18000.pcie`, PCIe Gen3 x2)
+- **USB-C:** Both USB-C ports (`usb@a6f8800` and `usb@a8f8800`)
 - **Wi-Fi:** Qualcomm QCA6390 (`ath11k_pci` on PCIe0)
-- **Input:** I2C-HID Keyboard, Synaptics Touchpad, Wacom Pen & Touchscreen (with 180-degree orientation defaults)
+- **Input:** I2C-HID Keyboard, Synaptics Touchpad, Wacom Pen & Touchscreen
 - **Power & Thermal:** CPUFreq hardware scaling (`qcom-cpufreq-hw`), 26 TSENS thermal sensors with active 85 C passive CPU throttling, Lid Switch (`SW_LID`), Native IC17 SBS Smart Battery
 
-## Known Limitations (Not Yet Enabled)
+## Current Limitations
 
-- **Internal Bluetooth (QCA6390 UART13):** Currently disabled (USB Bluetooth dongles work via standard Linux drivers)
-- **Internal Speakers & Microphone (ADSP):** Currently disabled (USB-C audio adapters/headsets work via `snd-usb-audio`)
+- **Internal Bluetooth (QCA6390 UART13):** Disabled (USB Bluetooth dongles work natively)
+- **Internal Speakers & Microphone (ADSP):** Disabled (USB-C audio adapters/headsets work natively via `snd-usb-audio`)
 
-## Legal & Firmware Notice
+---
 
-This repository contains **zero proprietary binaries or vendor dumps**.
-- Standard Qualcomm GPU and Wi-Fi firmware (`a630_sqe.fw`, `a640_gmu.bin`, `ath11k/QCA6390/hw2.0/*`) is installed from official Debian `non-free-firmware` packages (`firmware-qcom-soc`, `firmware-atheros`).
-- The board-signed 14 KB Adreno ZAP shader (`qcdxkmsuc8180.mbn`) is extracted locally on the user's own device (read-only) from their pre-installed Windows partition using `sudo folio-extract-firmware`.
+## Step-by-Step Fresh Installation (Net-Install USB Stick)
 
-## Quick Install (on Debian 13 ARM64)
+Because the HP Elite Folio requires a Linux Device Tree (`acpi=off`) and Qualcomm SC8180X
+drivers at boot time, stock Debian ISOs will not boot directly. Use this repo's Net-Install
+USB image (~350-450 MB, fits on any **1 GB+ USB stick**).
+
+### 1. Build the Net-Install Image (on any Debian/Ubuntu PC)
 
 ```sh
 sudo apt update
-sudo apt install -y firmware-qcom-soc firmware-atheros ./hp-elite-folio-support_4.0.0_arm64.deb
+sudo apt install -y mmdebstrap qemu-user-static squashfs-tools grub-efi-arm64-bin \
+                    dosfstools e2fsprogs parted gdisk cpp device-tree-compiler dpkg-dev make git
+git clone https://github.com/LLemonLauncher/hp-elite-folio-linux.git
+cd hp-elite-folio-linux
+make deb
+sudo python3 installer/build-netinst-img.py
+```
+
+### 2. Flash the Net-Install Image to USB Stick A (1 GB+)
+
+Check your USB stick device name with `lsblk` (for example `/dev/sdd`), then write the image:
+
+```sh
+sudo dd if=build/hp-elite-folio-netinst.img of=/dev/sdX bs=4M status=progress conv=fsync
+```
+
+### 3. Boot the HP Elite Folio from USB Stick A
+
+1. Disable **Secure Boot** in the HP Elite Folio BIOS (`F10` at startup) if still enabled.
+2. Plug **USB Stick A** (Net-Installer) into one USB-C port and your **target USB stick** (16 GB+, if installing to USB) into the second USB-C port.
+3. Power on and press **`F9`** (Boot Device Options) -> select your USB stick (`FOLIO_INST`).
+4. In the guided installer (`folio-install`):
+   - Connect to Wi-Fi (`nmtui`)
+   - Select your target drive (USB stick B or internal NVMe SSD)
+   - Set hostname, username, password, keyboard layout, and desktop (`KDE Plasma Wayland`)
+   - Wait for Debian 13 + `hp-elite-folio-support` to finish installing automatically.
+5. Power off, unplug **USB Stick A**, power on, and boot your freshly installed Debian 13 system!
+
+*(Tip: Because the USB-C orientation controller in the ADSP is disabled, if a USB stick is not
+detected, simply unplug it, flip the USB-C connector 180 degrees, and plug it back in.)*
+
+---
+
+## Manual Package Install (on an already running Debian 13 ARM64 system)
+
+```sh
+sudo apt update
+sudo apt install -y firmware-qcom-soc firmware-atheros ./hp-elite-folio-support_4.0.1_arm64.deb
 sudo folio-extract-firmware
 sudo update-initramfs -u
 sudo update-grub
 ```
 
-## Building the `.deb` Locally
+## Legal & Firmware Notice
 
-```sh
-make deb
-```
+This repository contains **zero proprietary binaries or vendor dumps**.
+- Standard Qualcomm GPU and Wi-Fi firmware is installed directly from official Debian `non-free-firmware` packages (`firmware-qcom-soc`, `firmware-atheros`).
+- The board-signed 14 KB Adreno ZAP shader (`qcdxkmsuc8180.mbn`) is extracted locally on the user's own machine (read-only) from their pre-installed Windows partition using `folio-extract-firmware`.
