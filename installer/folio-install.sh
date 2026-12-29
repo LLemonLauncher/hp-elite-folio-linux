@@ -28,7 +28,7 @@ trap cleanup_target EXIT
 
 die_box() {
     clear
-    whiptail --title "Installation Error" --msgbox "$1\n\nLog saved at: $LOG_FILE\nPress OK to drop to a recovery shell." 14 72 || true
+    whiptail --title "Installation Error" --msgbox "$1\n\nLog saved at: $LOG_FILE\nPress OK to drop to a recovery shell." 14 74 || true
     exec /bin/bash
 }
 
@@ -40,8 +40,7 @@ for m in nvme phy_qcom_qmp_pcie sbs_battery qcom_tsens ntfs3; do
 done
 udevadm settle --timeout=10 2>/dev/null || true
 
-# Extract HP board-specific Wi-Fi BDF (board.bin) & GPU ZAP shader read-only from Windows NTFS
-# (or from /firmware on the USB stick) BEFORE loading ath11k_pci so Wi-Fi works immediately!
+# Extract HP board-specific Wi-Fi BDF (board.bin) & GPU ZAP shader from FOLIO_FW / Windows NTFS
 if [ -x /usr/local/sbin/folio-extract-firmware ]; then
     /usr/local/sbin/folio-extract-firmware >>"$LOG_FILE" 2>&1 || true
 fi
@@ -61,7 +60,6 @@ for _i in 1 2 3 4 5 6 7 8; do
     sleep 1
 done
 
-# Give NetworkManager a moment to register the new Wi-Fi device
 nmcli general status >/dev/null 2>&1 || true
 sleep 1
 clear
@@ -84,15 +82,25 @@ USB-C connector 180 degrees, and plug it back in." 19 76
 while ! curl -fsI --connect-timeout 5 https://deb.debian.org/debian/ >/dev/null 2>&1; do
     clear
     if ! ls -d /sys/class/net/wl* >/dev/null 2>&1 && ! ls -d /sys/class/net/en* /sys/class/net/eth* >/dev/null 2>&1; then
-        whiptail --title "Wi-Fi Board Firmware Missing" --msgbox \
-"No Wi-Fi adapter (wlp*) was detected.
+        FW_CHOICE=$(whiptail --title "Action Required: Extract HP Firmware from Windows" --menu \
+"No Wi-Fi adapter was detected (Windows BitLocker blocks Linux from
+reading the HP Wi-Fi & GPU firmware automatically).
 
-This usually means the HP QCA6390 Wi-Fi board file (board.bin) could not
-be extracted automatically from Windows.
+One-time 30-second setup in Windows (no Admin rights required):
+  1. Reboot into Windows on this HP Elite Folio.
+  2. Plug in this USB stick and open drive 'FOLIO_FW' in Explorer.
+  3. Double-click 'EXTRACT_FIRMWARE.bat' and wait for SUCCESS.
+  4. Restart, press F9, and boot from this USB stick again!
 
-You can either:
-  - Plug in a USB Ethernet/Wi-Fi adapter or Android USB tethering, OR
-  - Copy board.bin into /firmware/ on the installer USB stick and reboot." 15 74
+Alternative: Plug in an Android phone (USB Tethering) or USB-Ethernet." 20 76 3 \
+            "REBOOT" "Reboot into Windows now to run EXTRACT_FIRMWARE.bat" \
+            "RETRY"  "I plugged in USB Tethering / USB Ethernet -> Open nmtui" \
+            "SHELL"  "Drop to a root shell (advanced)" 3>&1 1>&2 2>&3) || FW_CHOICE="SHELL"
+        case "$FW_CHOICE" in
+            REBOOT) reboot; sleep 5 ;;
+            SHELL)  clear; exec /bin/bash ;;
+            RETRY)  ;;
+        esac
     else
         whiptail --title "Step 1/4: Wi-Fi Connection" --msgbox \
 "No internet connection detected yet.
@@ -319,12 +327,11 @@ DEBIAN_FRONTEND=noninteractive chroot "$TARGET" apt-get install -y /tmp/hp-elite
 rm -f "$DEB_DST"
 
 echo "[7/7] Installing verified HP GPU + Wi-Fi firmware & UEFI GRUB..."
-# Copy already-verified firmware extracted during live boot, and run extractor as fallback
-if [ -f /lib/firmware/qcom/hp/elite-folio/qcdxkmsuc8180.mbn ]; then
+if [ -s /lib/firmware/qcom/hp/elite-folio/qcdxkmsuc8180.mbn ]; then
     mkdir -p "$TARGET/lib/firmware/qcom/hp/elite-folio"
     install -m 0644 /lib/firmware/qcom/hp/elite-folio/qcdxkmsuc8180.mbn "$TARGET/lib/firmware/qcom/hp/elite-folio/qcdxkmsuc8180.mbn"
 fi
-if [ -f /lib/firmware/ath11k/QCA6390/hw2.0/board.bin ]; then
+if [ -s /lib/firmware/ath11k/QCA6390/hw2.0/board.bin ]; then
     mkdir -p "$TARGET/lib/firmware/ath11k/QCA6390/hw2.0"
     install -m 0644 /lib/firmware/ath11k/QCA6390/hw2.0/board.bin "$TARGET/lib/firmware/ath11k/QCA6390/hw2.0/board.bin"
 fi
@@ -338,7 +345,6 @@ if ! grep -q "sc8180x-hp-elite-folio.dtb" "$TARGET/boot/grub/grub.cfg"; then
     die_box "GRUB verification failed: sc8180x-hp-elite-folio.dtb missing from /boot/grub/grub.cfg!"
 fi
 
-# Ensure removable UEFI shim/grub also finds grub.cfg if launched from /EFI/BOOT/
 mkdir -p "$TARGET/boot/efi/EFI/BOOT"
 [ -f "$TARGET/boot/efi/EFI/BOOT/grub.cfg" ] || cp -f "$TARGET/boot/grub/grub.cfg" "$TARGET/boot/efi/EFI/BOOT/grub.cfg" 2>/dev/null || true
 

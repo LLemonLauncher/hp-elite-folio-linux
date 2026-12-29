@@ -3,9 +3,11 @@
 #   1. Adreno 680 ZAP shader   -> /lib/firmware/qcom/hp/elite-folio/qcdxkmsuc8180.mbn (14240 B)
 #   2. QCA6390 Wi-Fi BDF id=23 -> /lib/firmware/ath11k/QCA6390/hw2.0/board.bin        (57900 B)
 #
-# Extracts both files locally and strictly READ-ONLY from the user's own Windows
-# NTFS partition (or a user-supplied file/directory, or /run/folio-installer-media/firmware)
-# so this project never redistributes proprietary binaries.
+# Search order (all strictly read-only on source media):
+#   1. User-supplied file or directory argument
+#   2. /run/folio-installer-media/firmware (on FOLIO_INST)
+#   3. Windows-visible USB partition labeled FOLIO_FW (filled by EXTRACT_FIRMWARE.bat)
+#   4. Unencrypted local Windows NTFS partitions (when BitLocker is disabled)
 set -eu
 
 ZAP_DEST="/lib/firmware/qcom/hp/elite-folio/qcdxkmsuc8180.mbn"
@@ -26,19 +28,35 @@ is_valid() {
     [ -f "$f" ] && [ "$(sha256sum "$f" | awk '{print $1}')" = "$want" ]
 }
 
+have_files() {
+    [ -s "$ZAP_DEST" ] && [ -s "$WIFI_DEST" ]
+}
+
 install_blob() {
     cand="$1"; dest="$2"; want="$3"; label="$4"
     if is_valid "$cand" "$want"; then
         mkdir -p "$(dirname "$dest")"
         install -m 0644 "$cand" "$dest"
-        echo "OK: Installed verified $label -> $dest"
+        echo "OK: Installed SHA256-verified $label -> $dest"
         return 0
     fi
     return 1
 }
 
-have_all() {
-    is_valid "$ZAP_DEST" "$ZAP_SHA" && is_valid "$WIFI_DEST" "$WIFI_SHA"
+install_user_staged() {
+    dir="$1"
+    [ -d "$dir" ] || return 0
+    scan_dir "$dir"
+    if [ ! -s "$ZAP_DEST" ] && [ -s "$dir/qcdxkmsuc8180.mbn" ]; then
+        mkdir -p "$(dirname "$ZAP_DEST")"
+        install -m 0644 "$dir/qcdxkmsuc8180.mbn" "$ZAP_DEST"
+        echo "INFO: Installed user-staged qcdxkmsuc8180.mbn from $dir (different revision hash)"
+    fi
+    if [ ! -s "$WIFI_DEST" ] && [ -s "$dir/board.bin" ]; then
+        mkdir -p "$(dirname "$WIFI_DEST")"
+        install -m 0644 "$dir/board.bin" "$WIFI_DEST"
+        echo "INFO: Installed user-staged board.bin from $dir (different revision hash)"
+    fi
 }
 
 scan_dir() {
@@ -62,7 +80,7 @@ scan_dir() {
     fi
 }
 
-if have_all; then
+if is_valid "$ZAP_DEST" "$ZAP_SHA" && is_valid "$WIFI_DEST" "$WIFI_SHA"; then
     echo "OK: Both qcdxkmsuc8180.mbn and QCA6390 board.bin are already installed and verified."
     exit 0
 fi
@@ -71,42 +89,60 @@ fi
 if [ "$#" -ge 1 ]; then
     SRC="$1"
     if [ -f "$SRC" ]; then
-        install_blob "$SRC" "$ZAP_DEST" "$ZAP_SHA" "qcdxkmsuc8180.mbn (Adreno 680 ZAP)" ||         install_blob "$SRC" "$WIFI_DEST" "$WIFI_SHA" "board.bin (QCA6390 Wi-Fi BDF id=23)" || {
+        install_blob "$SRC" "$ZAP_DEST" "$ZAP_SHA" "qcdxkmsuc8180.mbn (Adreno 680 ZAP)" || \
+        install_blob "$SRC" "$WIFI_DEST" "$WIFI_SHA" "board.bin (QCA6390 Wi-Fi BDF id=23)" || {
             echo "ERROR: $SRC did not match expected ZAP or QCA6390 Wi-Fi SHA256." >&2
             exit 1
         }
         exit 0
     elif [ -d "$SRC" ]; then
-        scan_dir "$SRC"
-        have_all && exit 0
+        install_user_staged "$SRC"
+        have_files && exit 0
     fi
 fi
 
-# 2. Check optional /firmware folder on the live installer USB stick
+# 2. Check /firmware on the live installer media (FOLIO_INST)
 for mdir in /run/folio-installer-media/firmware /run/folio-installer-media; do
     if [ -d "$mdir" ]; then
-        scan_dir "$mdir"
-        have_all && exit 0
+        install_user_staged "$mdir"
+        have_files && exit 0
     fi
 done
 
-# 3. Auto-detect local Windows NTFS partition (strictly READ-ONLY mount)
-modprobe nvme 2>/dev/null || true
-modprobe ntfs3 2>/dev/null || true
-
-TMP_MNT="$(mktemp -d /tmp/folio-win-ro.XXXXXX)"
+TMP_MNT="$(mktemp -d /tmp/folio-fw-ro.XXXXXX)"
 cleanup() {
     umount "$TMP_MNT" 2>/dev/null || true
     rmdir "$TMP_MNT" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
 
-for part in $(lsblk -nrpo NAME,FSTYPE | awk '$2=="ntfs"{print $1}'); do
+# 3. Check Windows-visible FOLIO_FW USB partition (populated via EXTRACT_FIRMWARE.bat)
+for fw_part in $(lsblk -nrpo NAME,LABEL 2>/dev/null | awk '$2=="FOLIO_FW"{print $1}'); do
+    echo "Checking FOLIO_FW partition ($fw_part, read-only)..."
+    if mount -t vfat -o ro "$fw_part" "$TMP_MNT" 2>/dev/null || mount -o ro "$fw_part" "$TMP_MNT" 2>/dev/null; then
+        install_user_staged "$TMP_MNT/firmware"
+        have_files && exit 0
+        install_user_staged "$TMP_MNT"
+        umount "$TMP_MNT" 2>/dev/null || true
+        have_files && exit 0
+    fi
+done
+
+# 4. Auto-detect unencrypted local Windows NTFS partition (strictly READ-ONLY mount)
+modprobe nvme 2>/dev/null || true
+modprobe ntfs3 2>/dev/null || true
+
+for part in $(lsblk -nrpo NAME,FSTYPE 2>/dev/null | awk '$2=="ntfs"{print $1}'); do
     echo "Scanning $part (read-only) for HP Elite Folio firmware..."
-    if mount -t ntfs3 -o ro "$part" "$TMP_MNT" 2>/dev/null ||        mount -t ntfs3 -o ro,force "$part" "$TMP_MNT" 2>/dev/null ||        mount -o ro "$part" "$TMP_MNT" 2>/dev/null; then
-        for sub in             "$TMP_MNT/Windows/System32/DriverStore/FileRepository"             "$TMP_MNT/Windows/System32/drivers"             "$TMP_MNT/Windows/Firmware"; do
+    if mount -t ntfs3 -o ro "$part" "$TMP_MNT" 2>/dev/null || \
+       mount -t ntfs3 -o ro,force "$part" "$TMP_MNT" 2>/dev/null || \
+       mount -o ro "$part" "$TMP_MNT" 2>/dev/null; then
+        for sub in \
+            "$TMP_MNT/Windows/System32/DriverStore/FileRepository" \
+            "$TMP_MNT/Windows/System32/drivers" \
+            "$TMP_MNT/Windows/Firmware"; do
             scan_dir "$sub"
-            if have_all; then
+            if have_files; then
                 exit 0
             fi
         done
@@ -115,16 +151,15 @@ for part in $(lsblk -nrpo NAME,FSTYPE | awk '$2=="ntfs"{print $1}'); do
 done
 
 RC=0
-if ! is_valid "$ZAP_DEST" "$ZAP_SHA"; then
-    echo "WARN: Verified qcdxkmsuc8180.mbn (Adreno 680 ZAP) not found automatically." >&2
+if [ ! -s "$ZAP_DEST" ]; then
+    echo "WARN: qcdxkmsuc8180.mbn (Adreno 680 ZAP) not found automatically." >&2
     RC=1
 fi
-if ! is_valid "$WIFI_DEST" "$WIFI_SHA"; then
-    echo "WARN: Verified QCA6390 board.bin (Wi-Fi BDF id=23) not found automatically." >&2
+if [ ! -s "$WIFI_DEST" ]; then
+    echo "WARN: QCA6390 board.bin (Wi-Fi BDF id=23) not found automatically." >&2
     RC=1
 fi
 if [ "$RC" -ne 0 ]; then
-    echo "Tip: Copy qcdxkmsuc8180.mbn / board.bin from Windows and run:" >&2
-    echo "  sudo folio-extract-firmware /path/to/firmware-dir" >&2
+    echo "Tip: Boot into Windows, open the FOLIO_FW USB drive, and double-click EXTRACT_FIRMWARE.bat." >&2
 fi
 exit "$RC"
