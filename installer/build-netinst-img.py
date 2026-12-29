@@ -1,12 +1,23 @@
 #!/usr/bin/env python3
-"""Build a lean (~320-450 MB) bootable ARM64 Net-Install USB image for HP Elite Folio.
+"""Build a clean (~520 MiB) bootable ARM64 Net-Install USB image for HP Elite Folio.
 
 Runs on an x86_64 or arm64 Debian/Ubuntu host (NO multiarch arm64 setup required!):
   sudo python3 installer/build-netinst-img.py
 
 Output:
-  build/hp-elite-folio-netinst.img  (GPT raw image with single FAT32 EFI partition,
-                                     fits comfortably even on a 1 GB USB stick!)
+  build/hp-elite-folio-netinst.img  (GPT raw image with >=512 MiB standard 4K-cluster FAT32
+                                     EFI partition — fits comfortably on any 1 GB+ USB stick!)
+
+Boot chain & UX highlights (v4.0.2):
+  - Uses Debian's official signed monolithic `shim-signed` + `grub-efi-arm64-signed`
+    boot chain (`/EFI/BOOT/BOOTAA64.EFI` -> `/EFI/BOOT/grubaa64.efi`), avoiding fragile
+    cross-host `grub-mkimage` builds.
+  - Native KMS display (180-degree rotated by DT, crisp & bright) with `qcom/a630_sqe.fw`
+    and `qcom/a640_gmu.bin` from Debian `firmware-qcom-soc` (zero GPU firmware errors).
+  - Clean console (`loglevel=3 quiet`, `dmesg -n 1` in `folio-install`) so kernel messages
+    never overwrite the TUI installer.
+  - Auto-extracts HP's QCA6390 Wi-Fi `board.bin` & Adreno ZAP shader read-only from the
+    user's Windows NTFS partition (or `/firmware/` on the USB stick) at installer boot.
 """
 import argparse
 import gzip
@@ -28,8 +39,8 @@ DTB_PATH = BUILD_DIR / 'sc8180x-hp-elite-folio.dtb'
 
 LIVE_PACKAGES = [
     'systemd-sysv', 'udev', 'kmod', 'dbus', 'busybox-static',
-    'linux-image-arm64', 'grub-efi-arm64-bin',
-    'firmware-atheros', 'wireless-regdb', 'rfkill',
+    'linux-image-arm64', 'shim-signed', 'grub-efi-arm64-signed',
+    'firmware-atheros', 'firmware-qcom-soc', 'wireless-regdb', 'rfkill',
     'network-manager', 'wpasupplicant',
     'debootstrap', 'debian-archive-keyring', 'gpgv', 'xz-utils', 'zstd',
     'whiptail', 'parted', 'gdisk', 'dosfstools', 'e2fsprogs',
@@ -59,7 +70,6 @@ elif [ -c /dev/console ]; then
     exec >/dev/console 2>&1
 fi
 
-echo "HP Elite Folio Net-Installer: loading USB/SquashFS/Overlay modules..."
 if [ -f /etc/initrd_mods.list ]; then
     while IFS= read -r mod; do
         [ -z "$mod" ] && continue
@@ -136,10 +146,16 @@ while true; do $BB sleep 60; done
 
 GRUB_CFG = """set timeout=3
 set default=0
+search --no-floppy --file --set=root /live/FOLIO_NETINST
 
 menuentry 'Install Debian 13 ARM64 on HP Elite Folio (Net-Install DT)' {
-    search --no-floppy --label --set=root FOLIO_INST
-    linux /boot/vmlinuz acpi=off efi=novamap pd_ignore_unused clk_ignore_unused fw_devlink.sync_state=strict deferred_probe_timeout=60 irqchip.gicv3_nolpi=1 console=tty0
+    linux /boot/vmlinuz acpi=off efi=novamap pd_ignore_unused clk_ignore_unused fw_devlink.sync_state=strict deferred_probe_timeout=60 irqchip.gicv3_nolpi=1 log_buf_len=8M consoleblank=0 panic=0 loglevel=3 quiet console=tty0
+    initrd /boot/initrd.img
+    devicetree /boot/sc8180x-hp-elite-folio.dtb
+}
+
+menuentry 'Install Debian 13 ARM64 (Verbose Debug Log)' {
+    linux /boot/vmlinuz acpi=off efi=novamap pd_ignore_unused clk_ignore_unused fw_devlink.sync_state=strict deferred_probe_timeout=60 irqchip.gicv3_nolpi=1 log_buf_len=8M consoleblank=0 panic=0 loglevel=7 console=tty0
     initrd /boot/initrd.img
     devicetree /boot/sc8180x-hp-elite-folio.dtb
 }
@@ -273,39 +289,32 @@ def build_live_initrd(rootfs_dir):
     return buf.getvalue(), mod_root.name, len(ko_names)
 
 
-def build_grub_efi(rootfs_dir, dst_efi):
-    """Build BOOTAA64.EFI using arm64 GRUB modules bootstrapped inside rootfs_dir
-    (zero host multiarch arm64 packages required!)."""
-    grub_dir = rootfs_dir / 'usr/lib/grub/arm64-efi'
-    require(grub_dir.is_dir(), 'grub-efi-arm64-bin modules missing inside live rootfs')
-    wanted = [
-        'part_gpt', 'part_msdos', 'fat', 'normal', 'boot', 'linux', 'fdt',
-        'configfile', 'search', 'search_label', 'search_fs_uuid',
-        'echo', 'test', 'loadenv', 'gzio', 'all_video', 'efi_gop',
-        'font', 'gfxterm', 'minicmd', 'ls', 'help', 'reboot', 'halt',
+def stage_signed_uefi_bootchain(rootfs_dir, esp_tree):
+    """Install Debian's official monolithic signed shim + GRUB ARM64 EFI binaries.
+    Proven on HP Elite Folio UEFI (avoids custom grub-mkimage ExitBootServices resets)."""
+    shim_cands = [
+        rootfs_dir / 'usr/lib/shim/shimaa64.efi.signed',
+        rootfs_dir / 'usr/lib/shim/shimaa64.efi',
     ]
-    mods = [m for m in wanted if (grub_dir / (m + '.mod')).is_file()]
-    require(len(mods) >= 10, 'Too few GRUB arm64-efi modules found in ' + str(grub_dir))
+    grub_cands = [
+        rootfs_dir / 'usr/lib/grub/arm64-efi-signed/grubaa64.efi.signed',
+        rootfs_dir / 'usr/lib/grub/arm64-efi-signed/gcdarm64.efi.signed',
+    ]
+    shim_src = next((p for p in shim_cands if p.is_file()), None)
+    grub_src = next((p for p in grub_cands if p.is_file()), None)
+    require(shim_src is not None, 'Missing shim-signed (shimaa64.efi.signed) in live rootfs')
+    require(grub_src is not None, 'Missing grub-efi-arm64-signed (grubaa64.efi.signed) in live rootfs')
 
-    # Prefer host grub-mkimage (fast native execution), fall back to arm64 chroot grub-mkimage
-    host_mk = shutil.which('grub-mkimage')
-    if host_mk:
-        r = sp.run([
-            host_mk, '-O', 'arm64-efi', '-d', str(grub_dir),
-            '-p', '/boot/grub', '-o', str(dst_efi),
-        ] + mods, stdout=sp.PIPE, stderr=sp.PIPE, text=True)
-        if r.returncode == 0 and dst_efi.is_file() and dst_efi.stat().st_size > 10000:
-            return
-    sp.run([
-        'chroot', str(rootfs_dir), '/usr/bin/grub-mkimage',
-        '-O', 'arm64-efi', '-d', '/usr/lib/grub/arm64-efi',
-        '-p', '/boot/grub', '-o', '/tmp/BOOTAA64.EFI',
-    ] + mods, check=True)
-    shutil.move(str(rootfs_dir / 'tmp/BOOTAA64.EFI'), str(dst_efi))
+    shutil.copy2(shim_src, esp_tree / 'EFI/BOOT/BOOTAA64.EFI')
+    shutil.copy2(grub_src, esp_tree / 'EFI/BOOT/grubaa64.efi')
+    print('  UEFI bootchain: %s (%d KiB) -> %s (%d KiB)' % (
+        shim_src.name, shim_src.stat().st_size // 1024,
+        grub_src.name, grub_src.stat().st_size // 1024,
+    ))
 
 
 def customize_live_rootfs(rootfs_dir):
-    # 1. Keep only QCA6390 Wi-Fi firmware + regulatory.db inside live SquashFS so image stays <= 450 MB
+    # 1. Keep ONLY the firmware needed by HP Elite Folio (QCA6390 + regulatory.db + Adreno 680 SQE/GMU)
     fw_root = rootfs_dir / 'usr/lib/firmware'
     if not fw_root.is_dir():
         fw_root = rootfs_dir / 'lib/firmware'
@@ -317,14 +326,21 @@ def customize_live_rootfs(rootfs_dir):
                 for sub in list(child.iterdir()):
                     if sub.name != 'QCA6390':
                         shutil.rmtree(sub, ignore_errors=True)
+            elif child.name == 'qcom':
+                for sub in list(child.iterdir()):
+                    if sub.name not in ('a630_sqe.fw', 'a640_gmu.bin'):
+                        if sub.is_dir():
+                            shutil.rmtree(sub, ignore_errors=True)
+                        else:
+                            sub.unlink(missing_ok=True)
             else:
                 if child.is_dir():
                     shutil.rmtree(child, ignore_errors=True)
                 else:
                     child.unlink(missing_ok=True)
 
-    # 2. Remove boot, grub modules (already compiled into BOOTAA64.EFI), apt caches & docs from SquashFS
-    for sub in ('boot', 'usr/lib/grub', 'var/cache/apt/archives', 'var/lib/apt/lists', 'usr/share/doc', 'usr/share/man'):
+    # 2. Remove boot, shim/grub binaries (already staged to FAT32), apt caches & docs from SquashFS
+    for sub in ('boot', 'usr/lib/grub', 'usr/lib/shim', 'var/cache/apt/archives', 'var/lib/apt/lists', 'usr/share/doc', 'usr/share/man'):
         p = rootfs_dir / sub
         if p.is_dir():
             for c in list(p.iterdir()):
@@ -333,15 +349,29 @@ def customize_live_rootfs(rootfs_dir):
                 else:
                     c.unlink(missing_ok=True)
 
-    # 3. Install folio-install TUI script, hardware modules-load & TTY1 autologin
-    inst_dst = rootfs_dir / 'usr/local/sbin/folio-install'
-    inst_dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(REPO_ROOT / 'installer/folio-install.sh', inst_dst)
-    os.chmod(inst_dst, 0o755)
+    # 3. Install folio-install TUI + read-only Windows firmware extractor
+    for src_rel, dst_rel in (
+        ('installer/folio-install.sh', 'usr/local/sbin/folio-install'),
+        ('scripts/folio-extract-firmware.sh', 'usr/local/sbin/folio-extract-firmware'),
+    ):
+        dst = rootfs_dir / dst_rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REPO_ROOT / src_rel, dst)
+        os.chmod(dst, 0o755)
 
     (rootfs_dir / 'etc/hostname').write_text('folio-installer\n', encoding='utf-8')
-    (rootfs_dir / 'etc/modules-load.d/hp-elite-folio.conf').write_text(
-        (REPO_ROOT / 'config/modules-load.conf').read_text(encoding='utf-8'), encoding='utf-8'
+    # Load all Folio hardware modules except ath11k_pci (loaded by folio-install right after extracting board.bin)
+    mods_txt = (REPO_ROOT / 'config/modules-load.conf').read_text(encoding='utf-8')
+    live_mods = [ln for ln in mods_txt.splitlines() if ln.strip() != 'ath11k_pci']
+    (rootfs_dir / 'etc/modules-load.d/hp-elite-folio.conf').write_text('\n'.join(live_mods) + '\n', encoding='utf-8')
+
+    # Keep ath11k_pci deferred until folio-install extracts QCA6390 board.bin, preventing early firmware error spam
+    mp_dir = rootfs_dir / 'etc/modprobe.d'
+    mp_dir.mkdir(parents=True, exist_ok=True)
+    (mp_dir / 'folio-installer-defer-wifi.conf').write_text(
+        '# Deferred during live boot so folio-install can extract QCA6390 board.bin first\n'
+        'blacklist ath11k_pci\n',
+        encoding='utf-8',
     )
 
     dropin = rootfs_dir / 'etc/systemd/system/getty@tty1.service.d/autologin.conf'
@@ -379,7 +409,15 @@ def main():
         work = Path(td)
         rootfs = work / 'rootfs'
         esp_tree = work / 'esp'
-        for d in (esp_tree / 'EFI/BOOT', esp_tree / 'boot/grub', esp_tree / 'live', esp_tree / 'pool'):
+        for d in (
+            esp_tree / 'EFI/BOOT',
+            esp_tree / 'EFI/debian',
+            esp_tree / 'boot/grub',
+            esp_tree / '.disk',
+            esp_tree / 'live',
+            esp_tree / 'pool',
+            esp_tree / 'firmware',
+        ):
             d.mkdir(parents=True, exist_ok=True)
 
         print('[1/5] Bootstrapping lean Debian 13 (trixie) arm64 live-installer rootfs via mmdebstrap...', flush=True)
@@ -394,11 +432,11 @@ def main():
             'trixie', str(rootfs), '-',
         ], input=sources, text=True, check=True)
 
-        print('[2/5] Extracting ARM64 kernel, building BOOTAA64.EFI & lean Folio live initrd...', flush=True)
+        print('[2/5] Extracting ARM64 kernel, staging Debian signed shim+GRUB & building live initrd...', flush=True)
         vmlinuz_cands = sorted((rootfs / 'boot').glob('vmlinuz-*'))
         require(len(vmlinuz_cands) >= 1, 'No vmlinuz-* found in live rootfs /boot')
         shutil.copy2(vmlinuz_cands[-1], esp_tree / 'boot/vmlinuz')
-        build_grub_efi(rootfs, esp_tree / 'EFI/BOOT/BOOTAA64.EFI')
+        stage_signed_uefi_bootchain(rootfs, esp_tree)
         initrd_bytes, kver, n_mods = build_live_initrd(rootfs)
         (esp_tree / 'boot/initrd.img').write_bytes(initrd_bytes)
         print('  Kernel: %s | Initrd: %.1f MiB (%d modules)' % (kver, len(initrd_bytes) / 1048576, n_mods))
@@ -407,32 +445,42 @@ def main():
         customize_live_rootfs(rootfs)
         sqfs = esp_tree / 'live/filesystem.squashfs'
         sp.run(['mksquashfs', str(rootfs), str(sqfs), '-comp', 'xz', '-b', '256K', '-noappend'], check=True)
-        (esp_tree / 'live/FOLIO_NETINST').write_text('HP Elite Folio Net-Install v4.0.1\n', encoding='utf-8')
+        (esp_tree / 'live/FOLIO_NETINST').write_text('HP Elite Folio Net-Install v4.0.2\n', encoding='utf-8')
+        (esp_tree / '.disk/info').write_text('Debian 13 ARM64 HP Elite Folio Net-Install v4.0.2\n', encoding='utf-8')
+        (esp_tree / 'firmware/README.txt').write_text(
+            'Optional: If you already wiped Windows from your HP Elite Folio, copy your own\n'
+            'qcdxkmsuc8180.mbn (GPU ZAP) and board.bin (QCA6390 Wi-Fi BDF) into this folder.\n'
+            'Otherwise, the installer automatically extracts them read-only from Windows NTFS.\n',
+            encoding='utf-8',
+        )
         print('  SquashFS size: %.1f MiB' % (sqfs.stat().st_size / 1048576))
 
-        print('[4/5] Staging grub.cfg, DTB & fallback .deb...', flush=True)
-        (esp_tree / 'boot/grub/grub.cfg').write_text(GRUB_CFG, encoding='utf-8')
+        print('[4/5] Staging grub.cfg (3x), DTB & fallback .deb...', flush=True)
+        for cfg_rel in ('boot/grub/grub.cfg', 'EFI/BOOT/grub.cfg', 'EFI/debian/grub.cfg'):
+            (esp_tree / cfg_rel).write_text(GRUB_CFG, encoding='utf-8')
         shutil.copy2(DTB_PATH, esp_tree / 'boot/sc8180x-hp-elite-folio.dtb')
         if fallback_debs:
             shutil.copy2(fallback_debs[-1], esp_tree / 'pool' / fallback_debs[-1].name)
 
+        # Standard >=512 MiB FAT32 partition with 4 KB clusters (-s 8) & 2048-sector alignment
+        # (proven to boot reliably on HP Elite Folio UEFI and still fits on any 1 GB+ USB stick)
         total_bytes = sum(p.stat().st_size for p in esp_tree.rglob('*') if p.is_file())
-        part_mib = int(math.ceil(total_bytes / 1048576.0)) + 64
+        part_mib = max(512, int(math.ceil(total_bytes / 1048576.0)) + 96)
         img_mib = part_mib + 4
-        print('[5/5] Creating GPT raw disk image (%d MiB total; fits on 1 GB+ USB stick)...' % img_mib, flush=True)
+        print('[5/5] Creating GPT raw disk image (%d MiB total, >=512 MiB 4K-FAT32; fits on 1 GB+ USB)...' % img_mib, flush=True)
 
         tmp_img = work / 'netinst.img'
         with open(tmp_img, 'wb') as f:
             f.truncate(img_mib * 1024 * 1024)
         sp.run(['sgdisk', '--zap-all', str(tmp_img)], check=True, stdout=sp.DEVNULL)
-        sp.run(['sgdisk', '-n', '1:2048:-2048', '-t', '1:ef00', '-c', '1:FOLIO_INST', str(tmp_img)], check=True, stdout=sp.DEVNULL)
+        sp.run(['sgdisk', '-n', '1:2048:0', '-t', '1:ef00', '-c', '1:EFI System', str(tmp_img)], check=True, stdout=sp.DEVNULL)
 
         loop_dev = sp.check_output(['losetup', '--find', '--show', '--partscan', str(tmp_img)], text=True).strip()
         mnt_dir = work / 'mnt'
         mnt_dir.mkdir()
         try:
             part_dev = loop_dev + 'p1'
-            sp.run(['mkfs.vfat', '-F', '32', '-n', 'FOLIO_INST', part_dev], check=True, stdout=sp.DEVNULL)
+            sp.run(['mkfs.vfat', '-F', '32', '-s', '8', '-n', 'FOLIO_INST', part_dev], check=True, stdout=sp.DEVNULL)
             sp.run(['mount', part_dev, str(mnt_dir)], check=True)
             try:
                 for item in esp_tree.iterdir():
@@ -458,6 +506,7 @@ def main():
         print('========================================================================')
         print('Flash to your installer USB stick (replace /dev/sdX carefully!):')
         print('  sudo dd if=%s of=/dev/sdX bs=4M status=progress conv=fsync' % out_img)
+        print('  sudo sgdisk -e /dev/sdX')
 
 
 if __name__ == '__main__':

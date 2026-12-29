@@ -9,7 +9,7 @@ and Net-Install USB image builder for the **HP Elite Folio**.
 - **Backlight:** Hardware PWM backlight via PMC8180C LPG (`pwm-backlight`)
 - **Internal Storage:** Native NVMe SSD on PCIe2 (`1c18000.pcie`, PCIe Gen3 x2)
 - **USB-C:** Both USB-C ports (`usb@a6f8800` and `usb@a8f8800`)
-- **Wi-Fi:** Qualcomm QCA6390 (`ath11k_pci` on PCIe0)
+- **Wi-Fi:** Qualcomm QCA6390 (`ath11k_pci` on PCIe0, using board data extracted read-only from Windows)
 - **Input:** I2C-HID Keyboard, Synaptics Touchpad, Wacom Pen & Touchscreen
 - **Power & Thermal:** CPUFreq hardware scaling (`qcom-cpufreq-hw`), 26 TSENS thermal sensors with active 85 C passive CPU throttling, Lid Switch (`SW_LID`), Native IC17 SBS Smart Battery
 
@@ -24,7 +24,7 @@ and Net-Install USB image builder for the **HP Elite Folio**.
 
 Because the HP Elite Folio requires a Linux Device Tree (`acpi=off`) and Qualcomm SC8180X
 drivers at boot time, stock Debian ISOs will not boot directly. Use this repo's Net-Install
-USB image (~350-450 MB, fits on any **1 GB+ USB stick**).
+USB image (~520 MiB, fits on any **1 GB+ USB stick**).
 
 ### 1. Build the Net-Install Image (on any Debian/Ubuntu PC)
 
@@ -40,17 +40,20 @@ sudo python3 installer/build-netinst-img.py
 
 ### 2. Flash the Net-Install Image to USB Stick A (1 GB+)
 
-Check your USB stick device name with `lsblk` (for example `/dev/sdd`), then write the image:
+Check your USB stick device name with `lsblk` (for example `/dev/sdd`), write the image, and move the backup GPT header to the end of the stick:
 
 ```sh
 sudo dd if=build/hp-elite-folio-netinst.img of=/dev/sdX bs=4M status=progress conv=fsync
+sudo sgdisk -e /dev/sdX
 ```
+
+*(Optional: If you already wiped Windows from your HP Elite Folio before installing, copy your own `board.bin` and `qcdxkmsuc8180.mbn` into the `/firmware/` folder on the flashed USB stick. If Windows is still on the internal NVMe SSD, the installer extracts both files automatically and read-only.)*
 
 ### 3. Boot the HP Elite Folio from USB Stick A
 
 1. Disable **Secure Boot** in the HP Elite Folio BIOS (`F10` at startup) if still enabled.
 2. Plug **USB Stick A** (Net-Installer) into one USB-C port and your **target USB stick** (16 GB+, if installing to USB) into the second USB-C port.
-3. Power on and press **`F9`** (Boot Device Options) -> select your USB stick (`FOLIO_INST`).
+3. Power on and press **`F9`** (Boot Device Options) -> select your USB stick.
 4. In the guided installer (`folio-install`):
    - Connect to Wi-Fi (`nmtui`)
    - Select your target drive (USB stick B or internal NVMe SSD)
@@ -67,7 +70,7 @@ detected, simply unplug it, flip the USB-C connector 180 degrees, and plug it ba
 
 ```sh
 sudo apt update
-sudo apt install -y firmware-qcom-soc firmware-atheros ./hp-elite-folio-support_4.0.1_arm64.deb
+sudo apt install -y firmware-qcom-soc firmware-atheros ./hp-elite-folio-support_4.0.2_arm64.deb
 sudo folio-extract-firmware
 sudo update-initramfs -u
 sudo update-grub
@@ -76,5 +79,5 @@ sudo update-grub
 ## Legal & Firmware Notice
 
 This repository contains **zero proprietary binaries or vendor dumps**.
-- Standard Qualcomm GPU and Wi-Fi firmware is installed directly from official Debian `non-free-firmware` packages (`firmware-qcom-soc`, `firmware-atheros`).
-- The board-signed 14 KB Adreno ZAP shader (`qcdxkmsuc8180.mbn`) is extracted locally on the user's own machine (read-only) from their pre-installed Windows partition using `folio-extract-firmware`.
+- Standard Qualcomm GPU (`a630_sqe.fw`, `a640_gmu.bin`) and Wi-Fi (`amss.bin`, `m3.bin`) firmware is installed directly from official Debian `non-free-firmware` packages (`firmware-qcom-soc`, `firmware-atheros`).
+- Both board-specific HP firmware files (`qcdxkmsuc8180.mbn` for Adreno 680 ZAP and `board.bin` for QCA6390 Wi-Fi `qmi-board-id=23`) are extracted locally on the user's own machine (strictly read-only) from their pre-installed Windows partition using `folio-extract-firmware`.

@@ -9,7 +9,10 @@ MEDIA_DIR="/run/folio-installer-media"
 TARGET="/target"
 LOG_FILE="/tmp/folio-install.log"
 
-# Comfortable readable console font on 1920x1280 13.5" eDP screen
+# Silence kernel console logs so dmesg lines NEVER overwrite the TUI menu
+dmesg -n 1 2>/dev/null || true
+
+# Comfortable readable console font on the 1920x1280 13.5" eDP screen
 for fnt in /usr/share/consolefonts/Uni3-Terminus24x12.psf.gz /usr/share/consolefonts/Lat15-Terminus24x12.psf.gz /usr/share/consolefonts/Lat15-Terminus20x10.psf.gz; do
     if [ -f "$fnt" ]; then
         setfont "$fnt" 2>/dev/null || true
@@ -24,9 +27,44 @@ cleanup_target() {
 trap cleanup_target EXIT
 
 die_box() {
+    clear
     whiptail --title "Installation Error" --msgbox "$1\n\nLog saved at: $LOG_FILE\nPress OK to drop to a recovery shell." 14 72 || true
     exec /bin/bash
 }
+
+# Wait briefly for udev / NVMe / PCIe probing to settle before showing UI
+clear
+echo "HP Elite Folio Net-Installer: initializing hardware (NVMe, Wi-Fi, Input)..."
+for m in nvme phy_qcom_qmp_pcie sbs_battery qcom_tsens ntfs3; do
+    modprobe "$m" 2>/dev/null || true
+done
+udevadm settle --timeout=10 2>/dev/null || true
+
+# Extract HP board-specific Wi-Fi BDF (board.bin) & GPU ZAP shader read-only from Windows NTFS
+# (or from /firmware on the USB stick) BEFORE loading ath11k_pci so Wi-Fi works immediately!
+if [ -x /usr/local/sbin/folio-extract-firmware ]; then
+    /usr/local/sbin/folio-extract-firmware >>"$LOG_FILE" 2>&1 || true
+fi
+
+# Unblock & reload ath11k_pci now that QCA6390/hw2.0/board.bin is in place
+rm -f /etc/modprobe.d/folio-installer-defer-wifi.conf
+modprobe -r ath11k_pci 2>/dev/null || true
+sleep 0.5
+modprobe ath11k_pci 2>/dev/null || true
+rfkill unblock all 2>/dev/null || true
+
+# Wait up to 8 seconds for Wi-Fi interface (wlp* / wlan*) to come up
+for _i in 1 2 3 4 5 6 7 8; do
+    if ls -d /sys/class/net/wl* >/dev/null 2>&1; then
+        break
+    fi
+    sleep 1
+done
+
+# Give NetworkManager a moment to register the new Wi-Fi device
+nmcli general status >/dev/null 2>&1 || true
+sleep 1
+clear
 
 # 1. Welcome
 whiptail --title "HP Elite Folio - Debian 13 ARM64 Net-Installer" --msgbox \
@@ -36,36 +74,46 @@ This installer will:
   1. Connect to your Wi-Fi network
   2. Partition and format your chosen target drive (USB stick or NVMe SSD)
   3. Download and install Debian 13 ARM64 + KDE Plasma (Wayland)
-  4. Install hp-elite-folio-support from GitHub and extract the 14 KB
-     Adreno 680 GPU firmware read-only from Windows (if present)
+  4. Install hp-elite-folio-support from GitHub and configure your
+     Adreno 680 GPU & QCA6390 Wi-Fi firmware automatically
 
 Tip: If a second USB-C stick is not detected, unplug it, flip the
 USB-C connector 180 degrees, and plug it back in." 19 76
 
-# 2. Ensure Wi-Fi / NVMe / Battery / Thermal drivers are loaded
-for m in phy_qcom_qmp_pcie ath11k_pci nvme sbs_battery qcom_tsens; do
-    modprobe "$m" 2>/dev/null || true
-done
-rfkill unblock all 2>/dev/null || true
-sleep 1
-
-# 3. Wi-Fi / Network check
+# 2. Wi-Fi / Network check
 while ! curl -fsI --connect-timeout 5 https://deb.debian.org/debian/ >/dev/null 2>&1; do
-    whiptail --title "Step 1/4: Wi-Fi Connection" --msgbox \
+    clear
+    if ! ls -d /sys/class/net/wl* >/dev/null 2>&1 && ! ls -d /sys/class/net/en* /sys/class/net/eth* >/dev/null 2>&1; then
+        whiptail --title "Wi-Fi Board Firmware Missing" --msgbox \
+"No Wi-Fi adapter (wlp*) was detected.
+
+This usually means the HP QCA6390 Wi-Fi board file (board.bin) could not
+be extracted automatically from Windows.
+
+You can either:
+  - Plug in a USB Ethernet/Wi-Fi adapter or Android USB tethering, OR
+  - Copy board.bin into /firmware/ on the installer USB stick and reboot." 15 74
+    else
+        whiptail --title "Step 1/4: Wi-Fi Connection" --msgbox \
 "No internet connection detected yet.
 
 Next, the Wi-Fi selector (nmtui) will open.
-Select your Wi-Fi network, enter the password, and then press Back/Quit." 12 72
+Select your Wi-Fi network, enter the password, and press Back/Quit." 12 72
+    fi
+    nmcli device wifi rescan 2>/dev/null || true
+    sleep 1
+    clear
     nmtui-connect || true
     sleep 2
     if ! curl -fsI --connect-timeout 6 https://deb.debian.org/debian/ >/dev/null 2>&1; then
-        if ! whiptail --title "Still Offline" --yesno "Still cannot reach deb.debian.org.\n\nRetry Wi-Fi setup?" 10 60; then
+        clear
+        if ! whiptail --title "Still Offline" --yesno "Still cannot reach deb.debian.org.\n\nRetry Wi-Fi / network setup?" 10 62; then
             die_box "Internet access is required for Net-Install."
         fi
     fi
 done
 
-# 4. Detect installer's own disk so we NEVER offer it as a target
+# 3. Detect installer's own disk so we NEVER offer it as a target
 INST_PART="$(findmnt -nro SOURCE "$MEDIA_DIR" 2>/dev/null || true)"
 INST_DISK=""
 if [ -n "$INST_PART" ]; then
@@ -84,12 +132,13 @@ while true; do
 
     MENU_ITEMS+=("RESCAN" "Rescan disks (e.g. after plugging/flipping USB-C stick)")
 
+    clear
     CHOICE=$(whiptail --title "Step 2/4: Select Target Disk" --menu \
 "Choose the disk where Debian 13 will be installed.\nThe installer USB stick (${INST_DISK:-unknown}) is hidden for safety." 18 76 8 \
         "${MENU_ITEMS[@]}" 3>&1 1>&2 2>&3) || die_box "Installation cancelled by user."
 
     if [ "$CHOICE" = "RESCAN" ]; then
-        udevadm settle || true
+        udevadm settle --timeout=5 2>/dev/null || true
         sleep 2
         continue
     fi
@@ -98,6 +147,7 @@ while true; do
 done
 
 DISK_DESC="$(lsblk -dnro SIZE,TRAN,MODEL "$TARGET_DISK" | tr -s ' ')"
+clear
 CONFIRM=$(whiptail --title "FINAL WARNING - DATA ERASURE" --inputbox \
 "ALL DATA on the following drive will be PERMANENTLY ERASED:
 
@@ -107,12 +157,14 @@ CONFIRM=$(whiptail --title "FINAL WARNING - DATA ERASURE" --inputbox \
 Type YES (all caps) to proceed:" 15 72 3>&1 1>&2 2>&3) || die_box "Installation cancelled."
 [ "$CONFIRM" = "YES" ] || die_box "Confirmation did not match 'YES'. No changes were made."
 
-# 5. User, password, hostname, keyboard, desktop
+# 4. User, password, hostname, keyboard, desktop
+clear
 HOSTNAME_VAL=$(whiptail --title "Step 3/4: System Name" --inputbox "Enter a hostname for your Folio:" 10 60 "elite-folio" 3>&1 1>&2 2>&3) || die_box "Cancelled."
 HOSTNAME_VAL="$(echo "$HOSTNAME_VAL" | tr -cd 'a-zA-Z0-9-')"
 [ -n "$HOSTNAME_VAL" ] || HOSTNAME_VAL="elite-folio"
 
 while true; do
+    clear
     USERNAME=$(whiptail --title "Step 3/4: Create User" --inputbox "Enter your Linux username (lowercase letters/numbers):" 10 64 "folio" 3>&1 1>&2 2>&3) || die_box "Cancelled."
     if echo "$USERNAME" | grep -qE '^[a-z_][a-z0-9_-]{1,30}$' && [ "$USERNAME" != "root" ]; then
         break
@@ -121,6 +173,7 @@ while true; do
 done
 
 while true; do
+    clear
     PASS1=$(whiptail --title "Step 3/4: User Password" --passwordbox "Enter password for user '$USERNAME' (also used for sudo):" 10 64 3>&1 1>&2 2>&3) || die_box "Cancelled."
     PASS2=$(whiptail --title "Step 3/4: Confirm Password" --passwordbox "Re-enter password for '$USERNAME':" 10 64 3>&1 1>&2 2>&3) || die_box "Cancelled."
     if [ -n "$PASS1" ] && [ "$PASS1" = "$PASS2" ]; then
@@ -129,6 +182,7 @@ while true; do
     whiptail --msgbox "Passwords were empty or did not match. Please try again." 9 60
 done
 
+clear
 KEYMAP=$(whiptail --title "Step 3/4: Keyboard & Locale" --menu "Select keyboard layout:" 14 60 5 \
     "de" "German (QWERTZ, Europe/Berlin)" \
     "us" "US English (QWERTY, UTC)" \
@@ -144,11 +198,12 @@ case "$KEYMAP" in
     *)  LOCALE="en_US.UTF-8"; TZ="UTC" ;;
 esac
 
+clear
 DESKTOP=$(whiptail --title "Step 4/4: Desktop Environment" --menu "Choose installation profile:" 14 72 3 \
     "kde"     "KDE Plasma Wayland (Full Daily Driver, recommended)" \
     "minimal" "Minimal Debian Console + Wi-Fi + SSH (Fast test)" 3>&1 1>&2 2>&3) || DESKTOP="kde"
 
-# 6. Partition and format target disk
+# 5. Partition and format target disk
 clear
 echo "========================================================================"
 echo "  Installing Debian 13 (Trixie) ARM64 on $TARGET_DISK ($DESKTOP)"
@@ -175,8 +230,8 @@ else
     ROOT_PART="${TARGET_DISK}2"
 fi
 
-echo "[2/7] Formatting $EFI_PART (FAT32) and $ROOT_PART (ext4)..."
-mkfs.vfat -F 32 -n DEBIAN_EFI "$EFI_PART"
+echo "[2/7] Formatting $EFI_PART (FAT32, 4K clusters) and $ROOT_PART (ext4)..."
+mkfs.vfat -F 32 -s 8 -n DEBIAN_EFI "$EFI_PART"
 mkfs.ext4 -F -L debian-root "$ROOT_PART"
 
 mkdir -p "$TARGET"
@@ -220,8 +275,8 @@ for m in dev dev/pts proc sys run; do
 done
 cp -f /etc/resolv.conf "$TARGET/etc/resolv.conf" 2>/dev/null || true
 
-echo "[5/7] Installing kernel, firmware, GRUB, and desktop packages..."
-PKGS="linux-image-arm64 initramfs-tools grub-efi-arm64 efibootmgr firmware-qcom-soc firmware-atheros network-manager sudo locales console-setup keyboard-configuration openssh-server curl ca-certificates dbus-user-session"
+echo "[5/7] Installing kernel, firmware, signed UEFI GRUB, and desktop packages..."
+PKGS="linux-image-arm64 initramfs-tools grub-efi-arm64 grub-efi-arm64-signed shim-signed efibootmgr firmware-qcom-soc firmware-atheros network-manager sudo locales console-setup keyboard-configuration openssh-server curl ca-certificates dbus-user-session"
 if [ "$DESKTOP" = "kde" ]; then
     PKGS="$PKGS kde-plasma-desktop sddm kwin-wayland qt6-wayland layer-shell-qt plasma-nm konsole dolphin kscreen powerdevil"
 fi
@@ -263,11 +318,17 @@ fi
 DEBIAN_FRONTEND=noninteractive chroot "$TARGET" apt-get install -y /tmp/hp-elite-folio-support.deb
 rm -f "$DEB_DST"
 
-echo "[7/7] Extracting Adreno 680 ZAP firmware (read-only) & installing UEFI GRUB..."
-if ! chroot "$TARGET" /usr/sbin/folio-extract-firmware; then
-    echo "WARN: Could not auto-extract qcdxkmsuc8180.mbn (no Windows NTFS partition found)."
-    echo "      You can run 'sudo folio-extract-firmware /path/to/qcdxkmsuc8180.mbn' after reboot."
+echo "[7/7] Installing verified HP GPU + Wi-Fi firmware & UEFI GRUB..."
+# Copy already-verified firmware extracted during live boot, and run extractor as fallback
+if [ -f /lib/firmware/qcom/hp/elite-folio/qcdxkmsuc8180.mbn ]; then
+    mkdir -p "$TARGET/lib/firmware/qcom/hp/elite-folio"
+    install -m 0644 /lib/firmware/qcom/hp/elite-folio/qcdxkmsuc8180.mbn "$TARGET/lib/firmware/qcom/hp/elite-folio/qcdxkmsuc8180.mbn"
 fi
+if [ -f /lib/firmware/ath11k/QCA6390/hw2.0/board.bin ]; then
+    mkdir -p "$TARGET/lib/firmware/ath11k/QCA6390/hw2.0"
+    install -m 0644 /lib/firmware/ath11k/QCA6390/hw2.0/board.bin "$TARGET/lib/firmware/ath11k/QCA6390/hw2.0/board.bin"
+fi
+chroot "$TARGET" /usr/sbin/folio-extract-firmware || true
 
 chroot "$TARGET" grub-install --target=arm64-efi --efi-directory=/boot/efi --bootloader-id=debian --removable --no-nvram
 chroot "$TARGET" update-initramfs -u -k all
@@ -277,9 +338,14 @@ if ! grep -q "sc8180x-hp-elite-folio.dtb" "$TARGET/boot/grub/grub.cfg"; then
     die_box "GRUB verification failed: sc8180x-hp-elite-folio.dtb missing from /boot/grub/grub.cfg!"
 fi
 
+# Ensure removable UEFI shim/grub also finds grub.cfg if launched from /EFI/BOOT/
+mkdir -p "$TARGET/boot/efi/EFI/BOOT"
+[ -f "$TARGET/boot/efi/EFI/BOOT/grub.cfg" ] || cp -f "$TARGET/boot/grub/grub.cfg" "$TARGET/boot/efi/EFI/BOOT/grub.cfg" 2>/dev/null || true
+
 sync
 umount -R "$TARGET"
 
+clear
 whiptail --title "Installation Complete!" --msgbox \
 "Debian 13 ARM64 + HP Elite Folio Support has been installed on:
   $TARGET_DISK
