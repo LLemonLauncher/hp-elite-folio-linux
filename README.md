@@ -1,3 +1,11 @@
+### IMPORTANT: Please create a backup image of your current Windows installation before testing.
+
+This project is still in its early stages and has not yet been tested on the internal NVMe drive.
+
+Hopefully, the HP Elite Folio will eventually be supported by the official Debian ARM64 image, making this custom image builder obsolete.
+
+--------------------------------------------------------------------------------------------------
+
 # Linux Support for HP Elite Folio (Qualcomm Snapdragon 8cx Gen 2 / SC8180X)
 
 Device Tree, Debian 13 (Trixie) ARM64 hardware enablement package (`hp-elite-folio-support`),
