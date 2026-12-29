@@ -83,7 +83,7 @@ detected, simply unplug it, flip the USB-C connector 180 degrees, and plug it ba
 
 ```sh
 sudo apt update
-sudo apt install -y firmware-qcom-soc firmware-atheros ./hp-elite-folio-support_4.0.3_arm64.deb
+sudo apt install -y firmware-qcom-soc firmware-atheros ./hp-elite-folio-support_0.1.0_arm64.deb
 sudo folio-extract-firmware /path/to/firmware-dir   # or omit path if Windows BitLocker is disabled
 sudo update-initramfs -u
 sudo update-grub

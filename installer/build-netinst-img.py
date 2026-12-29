@@ -7,7 +7,7 @@ Runs on an x86_64 or arm64 Debian/Ubuntu host (NO multiarch arm64 setup required
 Output:
   build/hp-elite-folio-netinst.img  (fits comfortably on any 1 GB+ USB stick!)
 
-Dual-partition GPT layout (v4.0.3):
+Dual-partition GPT layout (v0.1.0):
   - Partition 1 (>=512 MiB, GPT ef00 EFI System, 4K-cluster FAT32, label FOLIO_INST):
       Signed Debian shim + GRUB ARM64 bootchain, kernel, initrd, DTB, SquashFS, fallback .deb.
       Hidden automatically in Windows Explorer so users never break boot files.
@@ -454,8 +454,8 @@ def main():
         customize_live_rootfs(rootfs)
         sqfs = esp_tree / 'live/filesystem.squashfs'
         sp.run(['mksquashfs', str(rootfs), str(sqfs), '-comp', 'xz', '-b', '256K', '-noappend'], check=True)
-        (esp_tree / 'live/FOLIO_NETINST').write_text('HP Elite Folio Net-Install v4.0.3\n', encoding='utf-8')
-        (esp_tree / '.disk/info').write_text('Debian 13 ARM64 HP Elite Folio Net-Install v4.0.3\n', encoding='utf-8')
+        (esp_tree / 'live/FOLIO_NETINST').write_text('HP Elite Folio Net-Install v0.1.0\n', encoding='utf-8')
+        (esp_tree / '.disk/info').write_text('Debian 13 ARM64 HP Elite Folio Net-Install v0.1.0\n', encoding='utf-8')
         print('  SquashFS size: %.1f MiB' % (sqfs.stat().st_size / 1048576))
 
         print('[4/5] Staging grub.cfg (3x), DTB, fallback .deb & Windows 1-click FOLIO_FW helper...', flush=True)
