@@ -276,19 +276,21 @@ while true; do
 done
 
 clear
-KEYMAP=$(whiptail --title "Step 3/4: Keyboard & Locale" --menu "Select keyboard layout:" 14 60 5 \
-    "de" "German (QWERTZ, Europe/Berlin)" \
-    "us" "US English (QWERTY, UTC)" \
-    "uk" "UK English (Europe/London)" \
-    "fr" "French (AZERTY, Europe/Paris)" \
-    "se" "Swedish (Europe/Stockholm)" 3>&1 1>&2 2>&3) || KEYMAP="de"
+KEYMAP_CHOICE=$(whiptail --title "Step 3/4: Language & Keyboard" --menu "Select system language and keyboard layout:" 16 74 6 \
+    "en_de" "English system + German keyboard (QWERTZ, Europe/Berlin)" \
+    "de"    "German system + German keyboard (QWERTZ, Europe/Berlin)" \
+    "us"    "US English + US keyboard (QWERTY, UTC)" \
+    "uk"    "UK English + UK keyboard (Europe/London)" \
+    "fr"    "French + French keyboard (AZERTY, Europe/Paris)" \
+    "se"    "Swedish + Swedish keyboard (Europe/Stockholm)" 3>&1 1>&2 2>&3) || KEYMAP_CHOICE="en_de"
 
-case "$KEYMAP" in
-    de) LOCALE="de_DE.UTF-8"; TZ="Europe/Berlin" ;;
-    uk) LOCALE="en_GB.UTF-8"; TZ="Europe/London" ;;
-    fr) LOCALE="fr_FR.UTF-8"; TZ="Europe/Paris" ;;
-    se) LOCALE="sv_SE.UTF-8"; TZ="Europe/Stockholm" ;;
-    *)  LOCALE="en_US.UTF-8"; TZ="UTC" ;;
+case "$KEYMAP_CHOICE" in
+    en_de) KEYMAP="de"; LOCALE="en_US.UTF-8"; TZ="Europe/Berlin" ;;
+    de)    KEYMAP="de"; LOCALE="de_DE.UTF-8"; TZ="Europe/Berlin" ;;
+    uk)    KEYMAP="gb"; LOCALE="en_GB.UTF-8"; TZ="Europe/London" ;;
+    fr)    KEYMAP="fr"; LOCALE="fr_FR.UTF-8"; TZ="Europe/Paris" ;;
+    se)    KEYMAP="se"; LOCALE="sv_SE.UTF-8"; TZ="Europe/Stockholm" ;;
+    *)     KEYMAP="us"; LOCALE="en_US.UTF-8"; TZ="UTC" ;;
 esac
 
 clear
@@ -376,7 +378,7 @@ Acquire::Retries "5";
 Acquire::http::Timeout "30";
 EOF
 
-BASE_PKGS="linux-image-arm64 initramfs-tools grub-efi-arm64 grub-efi-arm64-signed shim-signed efibootmgr firmware-qcom-soc firmware-misc-nonfree firmware-atheros network-manager wpasupplicant wireless-regdb rfkill systemd-timesyncd sudo locales console-setup keyboard-configuration openssh-server curl ca-certificates dbus-user-session"
+BASE_PKGS="linux-image-arm64 initramfs-tools zstd grub-efi-arm64 grub-efi-arm64-signed shim-signed efibootmgr firmware-qcom-soc firmware-misc-nonfree firmware-atheros network-manager wpasupplicant wireless-regdb rfkill avahi-daemon libnss-mdns systemd-timesyncd sudo locales console-setup keyboard-configuration openssh-server curl ca-certificates dbus-user-session"
 DEBIAN_FRONTEND=noninteractive chroot "$TARGET" apt-get update
 DEBIAN_FRONTEND=noninteractive chroot "$TARGET" apt-get install -y --no-install-recommends $BASE_PKGS
 
@@ -404,7 +406,14 @@ BACKSPACE="guess"
 KBD
 useradd -m -s /bin/bash -G sudo,netdev,video,render,input "${USERNAME}"
 echo "${USERNAME}:${PASS1}" | chpasswd
-systemctl enable NetworkManager systemd-timesyncd ssh || true
+mkdir -p "/home/${USERNAME}/.config"
+cat > "/home/${USERNAME}/.config/kxkbrc" <<KXKB
+[Layout]
+LayoutList=${KEYMAP}
+Use=true
+KXKB
+chown -R "${USERNAME}:${USERNAME}" "/home/${USERNAME}/.config"
+systemctl enable NetworkManager systemd-timesyncd avahi-daemon ssh || true
 [ "${DESKTOP}" = "kde" ] && systemctl enable sddm || true
 CHROOT_CFG
 
@@ -441,6 +450,16 @@ fi
 if [ -s /lib/firmware/ath11k/QCA6390/hw2.0/board.bin ]; then
     mkdir -p "$TARGET/lib/firmware/ath11k/QCA6390/hw2.0"
     install -m 0644 /lib/firmware/ath11k/QCA6390/hw2.0/board.bin "$TARGET/lib/firmware/ath11k/QCA6390/hw2.0/board.bin"
+fi
+mkdir -p "$TARGET/lib/firmware/qcom"
+if [ -s /lib/firmware/qcom/a640_gmu.bin ]; then
+    install -m 0644 /lib/firmware/qcom/a640_gmu.bin "$TARGET/lib/firmware/qcom/a640_gmu.bin"
+elif [ -s "${MEDIA_DIR}/firmware/a640_gmu.bin" ]; then
+    install -m 0644 "${MEDIA_DIR}/firmware/a640_gmu.bin" "$TARGET/lib/firmware/qcom/a640_gmu.bin"
+else
+    echo "  Downloading Adreno 680 GMU firmware (qcom/a640_gmu.bin) from linux-firmware..."
+    curl -4 -fSL --connect-timeout 15 --retry 3 -o "$TARGET/lib/firmware/qcom/a640_gmu.bin" \
+        "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/qcom/a640_gmu.bin" || echo "  WARNING: Could not download qcom/a640_gmu.bin"
 fi
 chroot "$TARGET" /usr/sbin/folio-extract-firmware || true
 

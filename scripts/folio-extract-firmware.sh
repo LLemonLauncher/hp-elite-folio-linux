@@ -163,3 +163,17 @@ if [ "$RC" -ne 0 ]; then
     echo "Tip: Boot into Windows, open the FOLIO_FW USB drive, and double-click EXTRACT_FIRMWARE.bat." >&2
 fi
 exit "$RC"
+
+# Ensure Adreno 680 GMU firmware (qcom/a640_gmu.bin, omitted from Debian 13 firmware-qcom-soc)
+if [ ! -s /lib/firmware/qcom/a640_gmu.bin ]; then
+    mkdir -p /lib/firmware/qcom
+    for cand in /mnt/folio-installer-media/firmware/a640_gmu.bin /run/folio-installer-media/firmware/a640_gmu.bin; do
+        if [ -s "$cand" ]; then
+            install -m 0644 "$cand" /lib/firmware/qcom/a640_gmu.bin
+            break
+        fi
+    done
+    if [ ! -s /lib/firmware/qcom/a640_gmu.bin ] && command -v curl >/dev/null 2>&1; then
+        curl -4 -fsSL --connect-timeout 10 --retry 2 -o /lib/firmware/qcom/a640_gmu.bin "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/qcom/a640_gmu.bin" 2>/dev/null || rm -f /lib/firmware/qcom/a640_gmu.bin
+    fi
+fi

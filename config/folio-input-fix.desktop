@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=HP Elite Folio Input Calibration
+Comment=Applies verified touchscreen calibration matrix and touchpad scroll speed under KDE Plasma Wayland
+Exec=/usr/libexec/hp-elite-folio/folio-input-fix.sh
+OnlyShowIn=KDE;
+NoDisplay=true
+X-KDE-autostart-phase=2

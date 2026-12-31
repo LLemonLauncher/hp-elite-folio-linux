@@ -7,3 +7,4 @@ OutputName=eDP-1
 
 [Libinput][1739][52596][hid-over-i2c 06CB:CD74 Touchpad]
 NaturalScroll=false
+ScrollFactor=0.15

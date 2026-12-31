@@ -47,6 +47,10 @@ GPU_FW_NAME = 'qcdxkmsuc8180.mbn'
 GPU_FW_SIZE = 14240
 GPU_FW_SHA256 = '02dae5367e3dd77690db5a7181e1fe808b078da1afdd04825a10a29222a0fc5a'
 
+GMU_FW_NAME = 'a640_gmu.bin'
+GMU_FW_URL = 'https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/qcom/a640_gmu.bin'
+GMU_FW_MIN_SIZE = 16384
+
 LIVE_PACKAGES = [
     'systemd-sysv', 'udev', 'kmod', 'dbus', 'busybox-static',
     'linux-image-arm64', 'shim-signed', 'grub-efi-arm64-signed',
@@ -283,6 +287,35 @@ def locate_and_verify_firmware(search_dir, allow_missing=False):
     return found['wifi'], found['gpu']
 
 
+def ensure_a640_gmu(cache_path):
+    """Ensure upstream qcom/a640_gmu.bin (omitted by Debian 13 firmware-qcom-soc) is cached locally."""
+    if cache_path.is_file() and cache_path.stat().st_size >= GMU_FW_MIN_SIZE:
+        head = cache_path.read_bytes()[:16]
+        if not head.lstrip().startswith(b'<'):
+            print('  [OK] %-38s -> %s (cached)' % ('Adreno 680 GMU (a640_gmu.bin)', cache_path.name), flush=True)
+            return cache_path
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    print('  [DL] Fetching upstream qcom/a640_gmu.bin from linux-firmware...', flush=True)
+    tmp_dl = cache_path.with_suffix('.tmp')
+    try:
+        if shutil.which('curl'):
+            sp.run(['curl', '-4', '-fsSL', '--connect-timeout', '15', '--retry', '3', '-o', str(tmp_dl), GMU_FW_URL], check=True)
+        else:
+            import urllib.request
+            with urllib.request.urlopen(GMU_FW_URL, timeout=20) as resp:
+                tmp_dl.write_bytes(resp.read())
+        raw = tmp_dl.read_bytes()
+        if len(raw) < GMU_FW_MIN_SIZE or raw[:16].lstrip().startswith(b'<'):
+            raise ValueError('Downloaded a640_gmu.bin looks invalid (%d bytes)' % len(raw))
+        tmp_dl.replace(cache_path)
+        print('  [OK] %-38s -> %s (%d bytes)' % ('Adreno 680 GMU (a640_gmu.bin)', cache_path.name, len(raw)), flush=True)
+        return cache_path
+    except Exception as e:
+        tmp_dl.unlink(missing_ok=True)
+        print('  [WARNING] Could not pre-fetch a640_gmu.bin (%s); installer will retry online.' % e, flush=True)
+        return None
+
+
 def check_host_tools():
     needed = {
         'mmdebstrap': 'mmdebstrap',
@@ -427,7 +460,7 @@ def stage_signed_uefi_bootchain(rootfs_dir, esp_tree):
     ))
 
 
-def customize_live_rootfs(rootfs_dir, wifi_fw=None, gpu_fw=None, fallback_deb=None):
+def customize_live_rootfs(rootfs_dir, wifi_fw=None, gpu_fw=None, gmu_fw=None, fallback_deb=None):
     # 1. Keep ONLY the firmware needed by HP Elite Folio (QCA6390 + regulatory.db + Adreno a6* firmware)
     fw_root = rootfs_dir / 'usr/lib/firmware'
     if not fw_root.is_dir():
@@ -464,6 +497,11 @@ def customize_live_rootfs(rootfs_dir, wifi_fw=None, gpu_fw=None, fallback_deb=No
         gpu_dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(gpu_fw, gpu_dst)
         os.chmod(gpu_dst, 0o644)
+    if gmu_fw is not None:
+        gmu_dst = fw_root / 'qcom/a640_gmu.bin'
+        gmu_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(gmu_fw, gmu_dst)
+        os.chmod(gmu_dst, 0o644)
 
     # 2. Remove boot, shim/grub binaries (already staged to FAT32), apt caches & docs from SquashFS
     for sub in ('boot', 'usr/lib/grub', 'usr/lib/shim', 'var/cache/apt/archives', 'var/lib/apt/lists', 'usr/share/doc', 'usr/share/man'):
@@ -542,6 +580,7 @@ def main():
     require(DTB_PATH.is_file(), 'Missing compiled DTB (%s). Run `make deb` first.' % DTB_PATH)
 
     wifi_fw, gpu_fw = locate_and_verify_firmware(REPO_ROOT, allow_missing=args.allow_missing_firmware)
+    gmu_fw = ensure_a640_gmu(BUILD_DIR / GMU_FW_NAME)
 
     out_img = Path(args.output).resolve()
     out_img.parent.mkdir(parents=True, exist_ok=True)
@@ -586,11 +625,11 @@ def main():
         print('  Kernel: %s | Initrd: %.1f MiB (%d modules)' % (kver, len(initrd_bytes) / 1048576, n_mods))
 
         print('[3/5] Customizing live rootfs (including bundled firmware) and compressing filesystem.squashfs...', flush=True)
-        customize_live_rootfs(rootfs, wifi_fw=wifi_fw, gpu_fw=gpu_fw, fallback_deb=(fallback_debs[-1] if fallback_debs else None))
+        customize_live_rootfs(rootfs, wifi_fw=wifi_fw, gpu_fw=gpu_fw, gmu_fw=gmu_fw, fallback_deb=(fallback_debs[-1] if fallback_debs else None))
         sqfs = esp_tree / 'live/filesystem.squashfs'
         sp.run(['mksquashfs', str(rootfs), str(sqfs), '-comp', 'xz', '-b', '256K', '-noappend'], check=True)
-        (esp_tree / 'live/FOLIO_NETINST').write_text('HP Elite Folio Net-Install v0.1.2\n', encoding='utf-8')
-        (esp_tree / '.disk/info').write_text('Debian 13 ARM64 HP Elite Folio Net-Install v0.1.2\n', encoding='utf-8')
+        (esp_tree / 'live/FOLIO_NETINST').write_text('HP Elite Folio Net-Install v0.2.0\n', encoding='utf-8')
+        (esp_tree / '.disk/info').write_text('Debian 13 ARM64 HP Elite Folio Net-Install v0.2.0\n', encoding='utf-8')
         print('  SquashFS size: %.1f MiB' % (sqfs.stat().st_size / 1048576))
 
         print('[4/5] Staging grub.cfg (3x), DTB, fallback .deb, firmware & Windows fallback helper...', flush=True)
@@ -606,6 +645,8 @@ def main():
         if gpu_fw is not None:
             shutil.copy2(gpu_fw, esp_tree / 'firmware' / GPU_FW_NAME)
             shutil.copy2(gpu_fw, fw_tree / 'firmware' / GPU_FW_NAME)
+        if gmu_fw is not None:
+            shutil.copy2(gmu_fw, esp_tree / 'firmware' / GMU_FW_NAME)
 
         shutil.copy2(REPO_ROOT / 'scripts/EXTRACT_FIRMWARE.bat', fw_tree / 'EXTRACT_FIRMWARE.bat')
         shutil.copy2(REPO_ROOT / 'scripts/copy-firmware-from-windows.ps1', fw_tree / 'copy-firmware-from-windows.ps1')

@@ -130,7 +130,7 @@ the two files later under Windows.)*
 
 ```sh
 sudo apt update
-sudo apt install -y firmware-qcom-soc firmware-misc-nonfree firmware-atheros ./hp-elite-folio-support_0.1.2_arm64.deb
+sudo apt install -y firmware-qcom-soc firmware-misc-nonfree firmware-atheros ./hp-elite-folio-support_0.2.0_arm64.deb
 sudo folio-extract-firmware /path/to/firmware-dir   # or omit path if Windows BitLocker is disabled
 sudo update-initramfs -u
 sudo update-grub

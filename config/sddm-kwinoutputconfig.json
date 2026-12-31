@@ -2,14 +2,29 @@
     {
         "data": [
             {
+                "allowSdrSoftwareBrightness": false,
+                "autoRotation": "InTabletMode",
+                "brightness": 0.8,
+                "colorPowerTradeoff": "PreferEfficiency",
+                "colorProfileSource": "sRGB",
                 "connectorName": "eDP-1",
+                "edidHash": "d4ad852c3ff0974fc9428f65f4b6bd83",
+                "edidIdentifier": "LGD 1635 0 0 2020 0",
+                "highDynamicRange": false,
+                "iccProfilePath": "",
                 "mode": {
                     "height": 1280,
                     "refreshRate": 60003,
                     "width": 1920
                 },
-                "scale": 1.0,
-                "transform": "Rotated180"
+                "overscan": 0,
+                "rgbRange": "Automatic",
+                "scale": 1,
+                "sdrBrightness": 200,
+                "sdrGamutWideness": 0,
+                "transform": "Rotated180",
+                "vrrPolicy": "Never",
+                "wideColorGamut": false
             }
         ],
         "name": "outputs"

@@ -1,11 +1,11 @@
 Package: hp-elite-folio-support
-Version: 0.1.2
+Version: 0.2.0
 Section: admin
 Priority: optional
 Architecture: arm64
 Maintainer: HP Elite Folio Linux Contributors <noreply@github.com>
 Depends: initramfs-tools, grub-efi-arm64 | grub2-common, coreutils, util-linux, firmware-misc-nonfree
-Recommends: firmware-qcom-soc, firmware-atheros, systemd-timesyncd, wpasupplicant, wireless-regdb, rfkill
+Recommends: firmware-qcom-soc, firmware-atheros, systemd-timesyncd, wpasupplicant, wireless-regdb, rfkill, avahi-daemon, libnss-mdns
 Description: Hardware enablement package for HP Elite Folio (SC8180X)
  Installs the verified Device Tree, initramfs module hook, GRUB devicetree
  boot entry generator, Freedreno/Wayland environment tweaks, Wacom pen/touch

@@ -9,4 +9,6 @@
 /etc/sddm.conf.d/50-hp-elite-folio.conf
 /etc/X11/xorg.conf.d/25-hp-elite-folio.conf
 /etc/NetworkManager/conf.d/90-folio-wifi-powersave-off.conf
-/etc/udev/rules.d/99-hp-elite-folio-touch.rules
+/etc/systemd/sleep.conf.d/10-folio-no-suspend.conf
+/etc/NetworkManager/conf.d/91-folio-stable-mac.conf
+/etc/xdg/autostart/folio-input-fix.desktop

@@ -9,7 +9,7 @@ case "$1" in
 
         if id -u sddm >/dev/null 2>&1; then
             mkdir -p /var/lib/sddm/.config
-            if [ ! -f /var/lib/sddm/.config/kwinoutputconfig.json ]; then
+            if [ ! -f /var/lib/sddm/.config/kwinoutputconfig.json ] || ! grep -q "d4ad852c3ff0974fc9428f65f4b6bd83" /var/lib/sddm/.config/kwinoutputconfig.json 2>/dev/null; then
                 cp /usr/share/hp-elite-folio/sddm-kwinoutputconfig.json /var/lib/sddm/.config/kwinoutputconfig.json
             fi
             chown -R sddm:sddm /var/lib/sddm/.config
@@ -22,6 +22,10 @@ case "$1" in
         elif [ -d /usr/share/sddm/themes/breeze ]; then
             mkdir -p /etc/sddm.conf.d
             printf '[Theme]\nCurrent=breeze\n' > /etc/sddm.conf.d/20-folio-theme.conf
+        fi
+        # Remove legacy v0.1.2 touch udev rule (superseded by folio-input-fix.sh due to KDE Bug #521464)
+        if [ -f /etc/udev/rules.d/99-hp-elite-folio-touch.rules ]; then
+            rm -f /etc/udev/rules.d/99-hp-elite-folio-touch.rules
         fi
         if command -v udevadm >/dev/null 2>&1 && [ -z "${DPKG_ROOT:-}" ]; then
             udevadm control --reload-rules 2>/dev/null || true
