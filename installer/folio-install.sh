@@ -383,8 +383,8 @@ DEBIAN_FRONTEND=noninteractive chroot "$TARGET" apt-get update
 DEBIAN_FRONTEND=noninteractive chroot "$TARGET" apt-get install -y --no-install-recommends $BASE_PKGS
 
 if [ "$DESKTOP" = "kde" ]; then
-    echo "  Installing full KDE Plasma desktop (kde-standard, Discover, Breeze SDDM, Mesa, Firefox)..."
-    KDE_PKGS="kde-standard sddm plasma-discover plasma-nm kwin-wayland qt6-wayland layer-shell-qt kscreen powerdevil libgl1-mesa-dri mesa-vulkan-drivers firefox-esr"
+    echo "  Installing full KDE Plasma desktop (kde-standard, Discover, Breeze SDDM, Mesa, Firefox, Xournal++)..."
+    KDE_PKGS="kde-standard sddm plasma-discover plasma-nm kwin-wayland qt6-wayland layer-shell-qt kscreen powerdevil libgl1-mesa-dri mesa-vulkan-drivers firefox-esr xournalpp"
     DEBIAN_FRONTEND=noninteractive chroot "$TARGET" apt-get install -y $KDE_PKGS
     DEBIAN_FRONTEND=noninteractive chroot "$TARGET" apt-get install -y sddm-theme-debian-breeze \
         || DEBIAN_FRONTEND=noninteractive chroot "$TARGET" apt-get install -y sddm-theme-breeze \

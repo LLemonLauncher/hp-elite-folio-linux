@@ -628,8 +628,8 @@ def main():
         customize_live_rootfs(rootfs, wifi_fw=wifi_fw, gpu_fw=gpu_fw, gmu_fw=gmu_fw, fallback_deb=(fallback_debs[-1] if fallback_debs else None))
         sqfs = esp_tree / 'live/filesystem.squashfs'
         sp.run(['mksquashfs', str(rootfs), str(sqfs), '-comp', 'xz', '-b', '256K', '-noappend'], check=True)
-        (esp_tree / 'live/FOLIO_NETINST').write_text('HP Elite Folio Net-Install v0.2.0\n', encoding='utf-8')
-        (esp_tree / '.disk/info').write_text('Debian 13 ARM64 HP Elite Folio Net-Install v0.2.0\n', encoding='utf-8')
+        (esp_tree / 'live/FOLIO_NETINST').write_text('HP Elite Folio Net-Install v0.2.1\n', encoding='utf-8')
+        (esp_tree / '.disk/info').write_text('Debian 13 ARM64 HP Elite Folio Net-Install v0.2.1\n', encoding='utf-8')
         print('  SquashFS size: %.1f MiB' % (sqfs.stat().st_size / 1048576))
 
         print('[4/5] Staging grub.cfg (3x), DTB, fallback .deb, firmware & Windows fallback helper...', flush=True)

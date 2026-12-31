@@ -31,6 +31,22 @@ case "$1" in
             udevadm control --reload-rules 2>/dev/null || true
         fi
 
+        # Configure Xournal++ X11 (XWayland) wrapper & desktop override for clean Wacom pen input
+        if [ -x /usr/libexec/hp-elite-folio/xournalpp-x11 ]; then
+            mkdir -p /usr/local/bin
+            ln -sf /usr/libexec/hp-elite-folio/xournalpp-x11 /usr/local/bin/xournalpp
+        fi
+        for desk in /usr/share/applications/*xournalpp*.desktop; do
+            [ -f "$desk" ] || continue
+            mkdir -p /usr/local/share/applications
+            dst="/usr/local/share/applications/$(basename "$desk")"
+            sed -E 's|^Exec=.*xournalpp(.*)$|Exec=env GDK_BACKEND=x11 /usr/bin/xournalpp\1|' "$desk" > "$dst"
+            chmod 0644 "$dst"
+        done
+        if command -v update-desktop-database >/dev/null 2>&1 && [ -d /usr/local/share/applications ] && [ -z "${DPKG_ROOT:-}" ]; then
+            update-desktop-database /usr/local/share/applications 2>/dev/null || true
+        fi
+
         if [ ! -f /lib/firmware/qcom/hp/elite-folio/qcdxkmsuc8180.mbn ]; then
             echo "NOTE: Run 'sudo folio-extract-firmware' to extract qcdxkmsuc8180.mbn (Adreno 680 ZAP shader) read-only from your Windows partition."
         fi

@@ -3,6 +3,10 @@ set -e
 
 case "$1" in
     remove|purge)
+        if [ -L /usr/local/bin/xournalpp ] && [ "$(readlink /usr/local/bin/xournalpp 2>/dev/null)" = "/usr/libexec/hp-elite-folio/xournalpp-x11" ]; then
+            rm -f /usr/local/bin/xournalpp
+        fi
+        rm -f /usr/local/share/applications/*xournalpp*.desktop
         rm -f /boot/dtbs/sc8180x-hp-elite-folio.dtb
         if [ -x /usr/sbin/update-initramfs ] && [ -z "${DPKG_ROOT:-}" ]; then
             update-initramfs -u || true

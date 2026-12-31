@@ -1,4 +1,12 @@
-### IMPORTANT: Please create a backup image of your current Windows installation before testing.
+### IMPORTANT: Please create a backup image of your current Windows installation before testing. **WARNING: Installing Debian onto the internal NVMe SSD currently wipes the ENTIRE drive including Windows — even if you already shrank Windows and freed up a second partition. Dual-boot on the NVMe is not supported yet, and you do NOT need to touch the NVMe — install onto a separate USB drive for now.**
+
+> **Before booting from the installer USB stick (Read First):**
+> - **Charge first:** The net-install downloads desktop packages and takes **10–15 minutes** — charge the Folio as much as possible (or keep it plugged in) beforehand.
+> - **Don't get discouraged by `F9`:** The `F9` boot window is tiny (~0.3 s right after pressing Power). Missing it and landing in Windows on the first tries is normal — just try again.
+> - **Use Shut down, not Restart:** In Windows, always choose **Shut down** and boot with the physical **Power button** (*Restart* usually boots straight back into Windows).
+> - **If `F9` keeps missing:** While in Windows, unplug the USB stick, shut down completely, wait until it is fully off, plug the USB stick into the **other USB-C port**, then power on and spam `F9`.
+> - **Power Off quirk:** Selecting *Power Off* from Linux or the installer USB currently triggers an automatic reboot instead of a true shutdown — if you want to boot back into Linux/USB, start spamming `F9` immediately after clicking *Power Off*.
+
 
 This project is still in its early stages and has not yet been tested on the internal NVMe drive.
 
@@ -130,7 +138,7 @@ the two files later under Windows.)*
 
 ```sh
 sudo apt update
-sudo apt install -y firmware-qcom-soc firmware-misc-nonfree firmware-atheros ./hp-elite-folio-support_0.2.0_arm64.deb
+sudo apt install -y firmware-qcom-soc firmware-misc-nonfree firmware-atheros ./hp-elite-folio-support_0.2.1_arm64.deb
 sudo folio-extract-firmware /path/to/firmware-dir   # or omit path if Windows BitLocker is disabled
 sudo update-initramfs -u
 sudo update-grub

@@ -1,5 +1,5 @@
 PKG_NAME := hp-elite-folio-support
-PKG_VER  := 0.2.0
+PKG_VER  := 0.2.1
 ARCH     := arm64
 BUILD    := build
 STAGE    := $(BUILD)/pkg
@@ -59,6 +59,7 @@ deb: $(DTB_OUT)
 	install -Dm644 config/sleep-no-suspend.conf $(STAGE)/etc/systemd/sleep.conf.d/10-folio-no-suspend.conf
 	install -Dm644 config/nm-stable-mac.conf $(STAGE)/etc/NetworkManager/conf.d/91-folio-stable-mac.conf
 	install -Dm755 scripts/folio-input-fix.sh $(STAGE)/usr/libexec/hp-elite-folio/folio-input-fix.sh
+	install -Dm755 scripts/xournalpp-x11.sh $(STAGE)/usr/libexec/hp-elite-folio/xournalpp-x11
 	install -Dm644 config/folio-input-fix.desktop $(STAGE)/etc/xdg/autostart/folio-input-fix.desktop
 	install -Dm644 config/sddm-kwinoutputconfig.json $(STAGE)/etc/skel/.config/kwinoutputconfig.json
 	install -Dm644 config/nm-wifi-powersave-off.conf $(STAGE)/etc/NetworkManager/conf.d/90-folio-wifi-powersave-off.conf
