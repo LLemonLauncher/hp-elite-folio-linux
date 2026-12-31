@@ -281,7 +281,7 @@
     status = "okay";
 };
 
-&{/soc@0/phy@88ed000} {
+&usb_sec_qmpphy {
     vdda-phy-supply = <&folio_c_ldo3>;
     vdda-pll-supply = <&folio_e_ldo5>;
     status = "okay";
