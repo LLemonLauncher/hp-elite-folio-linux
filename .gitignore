@@ -34,3 +34,7 @@ logs/
 .cache/
 __pycache__/
 *.pyc
+hp-elite-folio-netinst.img
+board.bin
+qcdxkmsuc8180.mbn
+bdwlan*

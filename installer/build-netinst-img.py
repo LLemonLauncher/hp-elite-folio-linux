@@ -4,19 +4,22 @@
 Runs on an x86_64 or arm64 Debian/Ubuntu host (NO multiarch arm64 setup required!):
   sudo python3 installer/build-netinst-img.py
 
-Output:
-  build/hp-elite-folio-netinst.img  (fits comfortably on any 1 GB+ USB stick!)
+Before running:
+  Place your two HP Elite Folio firmware files extracted from Windows directly
+  into the top-level repository directory (`hp-elite-folio-linux/`):
+    - `board.bin`          (QCA6390 Wi-Fi board data, 57,900 bytes)
+    - `qcdxkmsuc8180.mbn`  (Adreno 680 GPU ZAP shader, 14,240 bytes)
 
-Dual-partition GPT layout (v0.1.0):
+Output:
+  hp-elite-folio-netinst.img  (created in the top-level repo directory; fits on any 1 GB+ USB stick)
+
+Dual-partition GPT layout:
   - Partition 1 (>=512 MiB, GPT ef00 EFI System, 4K-cluster FAT32, label FOLIO_INST):
-      Signed Debian shim + GRUB ARM64 bootchain, kernel, initrd, DTB, SquashFS, fallback .deb.
-      Hidden automatically in Windows Explorer so users never break boot files.
+      Signed Debian shim + GRUB ARM64 bootchain, kernel, initrd, DTB, SquashFS
+      (with your verified Wi-Fi + GPU firmware baked in), and fallback .deb.
   - Partition 2 (64 MiB, GPT 0700 Microsoft Basic Data, FAT32, label FOLIO_FW):
-      Automatically appears as a drive letter in Windows File Explorer with
-      `EXTRACT_FIRMWARE.bat` + `copy-firmware-from-windows.ps1`! Double-clicking
-      `EXTRACT_FIRMWARE.bat` in Windows copies the user's own QCA6390 Wi-Fi `board.bin`
-      and Adreno 680 `qcdxkmsuc8180.mbn` right into `FOLIO_FW\firmware\` — bypassing
-      Windows BitLocker in 1 click without Admin rights or external downloads.
+      Windows-visible fallback partition containing `EXTRACT_FIRMWARE.bat` and
+      `copy-firmware-from-windows.ps1` in case the image was built without firmware.
 """
 import argparse
 import gzip
@@ -33,8 +36,16 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BUILD_DIR = REPO_ROOT / 'build'
-DEFAULT_OUT = BUILD_DIR / 'hp-elite-folio-netinst.img'
+DEFAULT_OUT = REPO_ROOT / 'hp-elite-folio-netinst.img'
 DTB_PATH = BUILD_DIR / 'sc8180x-hp-elite-folio.dtb'
+
+WIFI_FW_NAME = 'board.bin'
+WIFI_FW_SIZE = 57900
+WIFI_FW_SHA256 = 'c86f545b3fd0bad27e06a80880ec031a82b5175bbd3b056eb1cfebe2f6321d22'
+
+GPU_FW_NAME = 'qcdxkmsuc8180.mbn'
+GPU_FW_SIZE = 14240
+GPU_FW_SHA256 = '02dae5367e3dd77690db5a7181e1fe808b078da1afdd04825a10a29222a0fc5a'
 
 LIVE_PACKAGES = [
     'systemd-sysv', 'udev', 'kmod', 'dbus', 'busybox-static',
@@ -161,12 +172,11 @@ menuentry 'Install Debian 13 ARM64 (Verbose Debug Log)' {
 """
 
 FW_README_TXT = (
-    "HP Elite Folio - Linux Firmware Extraction (1-Click Windows Helper)\r\n"
-    "===================================================================\r\n\r\n"
-    "Because Windows BitLocker encrypts your C: drive by default, Linux cannot\r\n"
-    "automatically read the HP Wi-Fi (QCA6390 board.bin) and GPU (qcdxkmsuc8180.mbn)\r\n"
-    "firmware from your Windows partition.\r\n\r\n"
-    "Quick 30-second setup (no Admin rights required):\r\n"
+    "HP Elite Folio - Linux Firmware Extraction (Fallback Windows Helper)\r\n"
+    "====================================================================\r\n\r\n"
+    "If you already baked board.bin and qcdxkmsuc8180.mbn into the image during\r\n"
+    "the build step, you do NOT need to run anything here -- just boot from USB!\r\n\r\n"
+    "If you built the image without firmware, you can extract both files here:\r\n"
     "  1. Boot into Windows on your HP Elite Folio with this USB stick plugged in.\r\n"
     "  2. Double-click 'EXTRACT_FIRMWARE.bat' in this folder (FOLIO_FW).\r\n"
     "  3. Wait for 'SUCCESS!' (both files are copied into the 'firmware' subfolder).\r\n"
@@ -177,6 +187,100 @@ FW_README_TXT = (
 def require(ok, msg):
     if not ok:
         raise ValueError(msg)
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with path.open('rb') as f:
+        for chunk in iter(lambda: f.read(65536), b''):
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
+def prompt_continue(prompt_text='Do you want to continue anyway? [y/N]: '):
+    if not sys.stdin.isatty():
+        print('Non-interactive terminal detected; aborting. (Use --allow-missing-firmware to override.)', file=sys.stderr)
+        return False
+    try:
+        ans = input(prompt_text).strip().lower()
+    except EOFError:
+        return False
+    return ans in ('y', 'yes')
+
+
+def find_top_level_firmware(search_dir, expected_name, expected_size, expected_sha):
+    """Look for a firmware file in the top-level repo directory.
+    Returns (path_or_None, status) where status is 'verified', 'mismatch', or 'missing'."""
+    exact_path = search_dir / expected_name
+    if exact_path.is_file():
+        actual = sha256_file(exact_path)
+        if actual == expected_sha:
+            return exact_path, 'verified'
+        return exact_path, 'mismatch'
+
+    for cand in sorted(search_dir.iterdir()):
+        if not cand.is_file():
+            continue
+        try:
+            if cand.stat().st_size == expected_size and sha256_file(cand) == expected_sha:
+                return cand, 'verified'
+        except OSError:
+            continue
+
+    return None, 'missing'
+
+
+def locate_and_verify_firmware(search_dir, allow_missing=False):
+    """Verify Wi-Fi (board.bin) and GPU (qcdxkmsuc8180.mbn) firmware in REPO_ROOT.
+    Prompts individually for each missing or mismatched file."""
+    print('[0/5] Checking for HP Elite Folio firmware files in %s...' % search_dir, flush=True)
+
+    specs = [
+        (
+            'wifi',
+            WIFI_FW_NAME,
+            WIFI_FW_SIZE,
+            WIFI_FW_SHA256,
+            'Wi-Fi (QCA6390)',
+            'internal Wi-Fi will NOT work in the installer or the installed system',
+        ),
+        (
+            'gpu',
+            GPU_FW_NAME,
+            GPU_FW_SIZE,
+            GPU_FW_SHA256,
+            'GPU Hardware Acceleration (Adreno 680)',
+            'Adreno 680 GPU hardware acceleration will NOT work (slow CPU rendering fallback)',
+        ),
+    ]
+
+    found = {}
+    for key, fname, fsize, fsha, label, impact in specs:
+        fpath, status = find_top_level_firmware(search_dir, fname, fsize, fsha)
+        if status == 'verified':
+            note = '' if fpath.name == fname else ' (will be packaged as %s)' % fname
+            print('  [OK] %-38s -> %s (SHA-256 verified)%s' % (label, fpath.name, note), flush=True)
+            found[key] = fpath
+        elif status == 'mismatch':
+            actual = sha256_file(fpath)
+            print('', flush=True)
+            print('  [WARNING] %s firmware (%s) found, but SHA-256 checksum does NOT match!' % (label, fpath.name), flush=True)
+            print('    Expected: %s' % fsha, flush=True)
+            print('    Got:      %s' % actual, flush=True)
+            print('    Impact:   If this is the wrong file, %s.' % impact, flush=True)
+            if not allow_missing and not prompt_continue('  Do you want to continue anyway? [y/N]: '):
+                raise ValueError('Build cancelled due to SHA-256 mismatch on %s.' % fpath.name)
+            found[key] = fpath
+        else:
+            print('', flush=True)
+            print('  [WARNING] %s firmware (%s) was NOT found in %s!' % (label, fname, search_dir), flush=True)
+            print('    Impact:   Without %s, %s.' % (fname, impact), flush=True)
+            print('    Fix:      Extract %s from Windows and place it directly inside %s.' % (fname, search_dir), flush=True)
+            if not allow_missing and not prompt_continue('  Do you want to continue anyway? [y/N]: '):
+                raise ValueError('Build cancelled because %s was not found in %s.' % (fname, search_dir))
+            found[key] = None
+
+    return found['wifi'], found['gpu']
 
 
 def check_host_tools():
@@ -323,7 +427,7 @@ def stage_signed_uefi_bootchain(rootfs_dir, esp_tree):
     ))
 
 
-def customize_live_rootfs(rootfs_dir):
+def customize_live_rootfs(rootfs_dir, wifi_fw=None, gpu_fw=None):
     # 1. Keep ONLY the firmware needed by HP Elite Folio (QCA6390 + regulatory.db + Adreno a6* firmware)
     fw_root = rootfs_dir / 'usr/lib/firmware'
     if not fw_root.is_dir():
@@ -348,6 +452,18 @@ def customize_live_rootfs(rootfs_dir):
                     shutil.rmtree(child, ignore_errors=True)
                 else:
                     child.unlink(missing_ok=True)
+
+    # 1b. Bake user-provided HP Elite Folio Wi-Fi + GPU firmware directly into live SquashFS
+    if wifi_fw is not None:
+        wifi_dst = fw_root / 'ath11k/QCA6390/hw2.0/board.bin'
+        wifi_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(wifi_fw, wifi_dst)
+        os.chmod(wifi_dst, 0o644)
+    if gpu_fw is not None:
+        gpu_dst = fw_root / 'qcom/hp/elite-folio/qcdxkmsuc8180.mbn'
+        gpu_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(gpu_fw, gpu_dst)
+        os.chmod(gpu_dst, 0o644)
 
     # 2. Remove boot, shim/grub binaries (already staged to FAT32), apt caches & docs from SquashFS
     for sub in ('boot', 'usr/lib/grub', 'usr/lib/shim', 'var/cache/apt/archives', 'var/lib/apt/lists', 'usr/share/doc', 'usr/share/man'):
@@ -377,7 +493,7 @@ def customize_live_rootfs(rootfs_dir):
     mp_dir = rootfs_dir / 'etc/modprobe.d'
     mp_dir.mkdir(parents=True, exist_ok=True)
     (mp_dir / 'folio-installer-defer-wifi.conf').write_text(
-        '# Deferred during live boot so folio-install can extract QCA6390 board.bin first\n'
+        '# Deferred during early live boot so folio-install loads Wi-Fi cleanly after dmesg -n 1\n'
         'blacklist ath11k_pci\n',
         encoding='utf-8',
     )
@@ -401,13 +517,16 @@ def customize_live_rootfs(rootfs_dir):
 
 def main():
     parser = argparse.ArgumentParser(description='Build bootable HP Elite Folio Debian 13 ARM64 Net-Install USB image.')
-    parser.add_argument('-o', '--output', default=str(DEFAULT_OUT), help='Output raw .img file')
+    parser.add_argument('-o', '--output', default=str(DEFAULT_OUT), help='Output raw .img file (default: ./hp-elite-folio-netinst.img)')
     parser.add_argument('--mirror', default='http://deb.debian.org/debian', help='Debian APT mirror')
+    parser.add_argument('--allow-missing-firmware', action='store_true', help='Skip interactive prompts if firmware files are missing/mismatched')
     args = parser.parse_args()
 
     require(os.geteuid() == 0, 'Please run with sudo: sudo python3 installer/build-netinst-img.py')
     check_host_tools()
     require(DTB_PATH.is_file(), 'Missing compiled DTB (%s). Run `make deb` first.' % DTB_PATH)
+
+    wifi_fw, gpu_fw = locate_and_verify_firmware(REPO_ROOT, allow_missing=args.allow_missing_firmware)
 
     out_img = Path(args.output).resolve()
     out_img.parent.mkdir(parents=True, exist_ok=True)
@@ -425,6 +544,7 @@ def main():
             esp_tree / '.disk',
             esp_tree / 'live',
             esp_tree / 'pool',
+            esp_tree / 'firmware',
             fw_tree / 'firmware',
         ):
             d.mkdir(parents=True, exist_ok=True)
@@ -450,28 +570,35 @@ def main():
         (esp_tree / 'boot/initrd.img').write_bytes(initrd_bytes)
         print('  Kernel: %s | Initrd: %.1f MiB (%d modules)' % (kver, len(initrd_bytes) / 1048576, n_mods))
 
-        print('[3/5] Customizing live rootfs and compressing filesystem.squashfs...', flush=True)
-        customize_live_rootfs(rootfs)
+        print('[3/5] Customizing live rootfs (including bundled firmware) and compressing filesystem.squashfs...', flush=True)
+        customize_live_rootfs(rootfs, wifi_fw=wifi_fw, gpu_fw=gpu_fw)
         sqfs = esp_tree / 'live/filesystem.squashfs'
         sp.run(['mksquashfs', str(rootfs), str(sqfs), '-comp', 'xz', '-b', '256K', '-noappend'], check=True)
         (esp_tree / 'live/FOLIO_NETINST').write_text('HP Elite Folio Net-Install v0.1.0\n', encoding='utf-8')
         (esp_tree / '.disk/info').write_text('Debian 13 ARM64 HP Elite Folio Net-Install v0.1.0\n', encoding='utf-8')
         print('  SquashFS size: %.1f MiB' % (sqfs.stat().st_size / 1048576))
 
-        print('[4/5] Staging grub.cfg (3x), DTB, fallback .deb & Windows 1-click FOLIO_FW helper...', flush=True)
+        print('[4/5] Staging grub.cfg (3x), DTB, fallback .deb, firmware & Windows fallback helper...', flush=True)
         for cfg_rel in ('boot/grub/grub.cfg', 'EFI/BOOT/grub.cfg', 'EFI/debian/grub.cfg'):
             (esp_tree / cfg_rel).write_text(GRUB_CFG, encoding='utf-8')
         shutil.copy2(DTB_PATH, esp_tree / 'boot/sc8180x-hp-elite-folio.dtb')
         if fallback_debs:
             shutil.copy2(fallback_debs[-1], esp_tree / 'pool' / fallback_debs[-1].name)
 
+        if wifi_fw is not None:
+            shutil.copy2(wifi_fw, esp_tree / 'firmware' / WIFI_FW_NAME)
+            shutil.copy2(wifi_fw, fw_tree / 'firmware' / WIFI_FW_NAME)
+        if gpu_fw is not None:
+            shutil.copy2(gpu_fw, esp_tree / 'firmware' / GPU_FW_NAME)
+            shutil.copy2(gpu_fw, fw_tree / 'firmware' / GPU_FW_NAME)
+
         shutil.copy2(REPO_ROOT / 'scripts/EXTRACT_FIRMWARE.bat', fw_tree / 'EXTRACT_FIRMWARE.bat')
         shutil.copy2(REPO_ROOT / 'scripts/copy-firmware-from-windows.ps1', fw_tree / 'copy-firmware-from-windows.ps1')
         (fw_tree / 'README.txt').write_bytes(FW_README_TXT.encode('ascii'))
 
         # Dual-partition GPT layout:
-        #   p1: >=512 MiB ef00 EFI System (4K-cluster FAT32, FOLIO_INST) — hidden in Windows, boots UEFI
-        #   p2:    64 MiB 0700 Basic Data (FAT32, FOLIO_FW) — auto-mounted in Windows Explorer for 1-click BAT!
+        #   p1: >=512 MiB ef00 EFI System (4K-cluster FAT32, FOLIO_INST)
+        #   p2:    64 MiB 0700 Basic Data (FAT32, FOLIO_FW) - Windows-visible fallback
         total_bytes = sum(p.stat().st_size for p in esp_tree.rglob('*') if p.is_file())
         part1_mib = max(512, int(math.ceil(total_bytes / 1048576.0)) + 96)
         part2_mib = 64
@@ -519,17 +646,22 @@ def main():
         if uid and gid:
             os.chown(out_img, int(uid), int(gid))
         sha = hashlib.sha256(out_img.read_bytes()).hexdigest()
+        fw_summary = 'Wi-Fi=%s, GPU=%s' % (
+            'included' if wifi_fw is not None else 'MISSING',
+            'included' if gpu_fw is not None else 'MISSING',
+        )
         print('\n========================================================================')
         print('  SUCCESS: %s (%.1f MiB)' % (out_img, out_img.stat().st_size / 1048576))
         print('  SHA256:  %s' % sha)
+        print('  Firmware baked in: %s' % fw_summary)
         print('========================================================================')
-        print('Next steps:')
-        print('  1. Flash to USB Stick A (replace /dev/sdX carefully!):')
-        print('       sudo dd if=%s of=/dev/sdX bs=4M status=progress conv=fsync' % out_img)
-        print('       sudo sgdisk -e /dev/sdX')
-        print('  2. Plug USB Stick A into your HP Elite Folio while running Windows,')
-        print('     open drive FOLIO_FW in Explorer, and double-click EXTRACT_FIRMWARE.bat.')
-        print('  3. Reboot, press F9, and boot from USB Stick A!')
+        print('Flash directly to USB Stick A (replace /dev/sdX carefully!):')
+        print('  sudo dd if=%s of=/dev/sdX bs=4M status=progress conv=fsync' % out_img.name)
+        print('  sudo sgdisk -e /dev/sdX')
+        if wifi_fw is not None and gpu_fw is not None:
+            print('Ready to boot! Plug USB Stick A into your HP Elite Folio, press F9, and install.')
+        else:
+            print('Note: Missing firmware can still be extracted later in Windows via FOLIO_FW\\EXTRACT_FIRMWARE.bat.')
 
 
 if __name__ == '__main__':
