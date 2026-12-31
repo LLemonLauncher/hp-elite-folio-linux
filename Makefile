@@ -1,5 +1,5 @@
 PKG_NAME := hp-elite-folio-support
-PKG_VER  := 0.1.1
+PKG_VER  := 0.1.2
 ARCH     := arm64
 BUILD    := build
 STAGE    := $(BUILD)/pkg
@@ -56,6 +56,8 @@ deb: $(DTB_OUT)
 	install -m 0755 config/09_hp_elite_folio $(STAGE)/etc/grub.d/09_hp_elite_folio
 	install -m 0644 config/modules-load.conf $(STAGE)/etc/modules-load.d/hp-elite-folio.conf
 	install -m 0644 config/modprobe.conf $(STAGE)/etc/modprobe.d/hp-elite-folio.conf
+	install -Dm644 config/nm-wifi-powersave-off.conf $(STAGE)/etc/NetworkManager/conf.d/90-folio-wifi-powersave-off.conf
+	install -Dm644 config/99-hp-elite-folio-touch.rules $(STAGE)/etc/udev/rules.d/99-hp-elite-folio-touch.rules
 	install -m 0644 config/environment.conf $(STAGE)/etc/environment.d/60-hp-elite-folio.conf
 	install -m 0755 config/plasma-env.sh $(STAGE)/etc/xdg/plasma-workspace/env/60-hp-elite-folio.sh
 	install -m 0644 config/fontconfig-subpixel.conf $(STAGE)/etc/fonts/conf.d/65-hp-elite-folio-subpixel.conf

@@ -496,6 +496,10 @@ def customize_live_rootfs(rootfs_dir, wifi_fw=None, gpu_fw=None, fallback_deb=No
     if resolv.exists() or resolv.is_symlink():
         resolv.unlink()
 
+    nm_conf = rootfs_dir / 'etc/NetworkManager/conf.d/90-folio-wifi-powersave-off.conf'
+    nm_conf.parent.mkdir(parents=True, exist_ok=True)
+    nm_conf.write_text('[connection]\nwifi.powersave = 2\n', encoding='utf-8')
+
     (rootfs_dir / 'etc/hostname').write_text('folio-installer\n', encoding='utf-8')
     mods_txt = (REPO_ROOT / 'config/modules-load.conf').read_text(encoding='utf-8')
     live_mods = [ln for ln in mods_txt.splitlines() if ln.strip() != 'ath11k_pci']
@@ -585,8 +589,8 @@ def main():
         customize_live_rootfs(rootfs, wifi_fw=wifi_fw, gpu_fw=gpu_fw, fallback_deb=(fallback_debs[-1] if fallback_debs else None))
         sqfs = esp_tree / 'live/filesystem.squashfs'
         sp.run(['mksquashfs', str(rootfs), str(sqfs), '-comp', 'xz', '-b', '256K', '-noappend'], check=True)
-        (esp_tree / 'live/FOLIO_NETINST').write_text('HP Elite Folio Net-Install v0.1.1\n', encoding='utf-8')
-        (esp_tree / '.disk/info').write_text('Debian 13 ARM64 HP Elite Folio Net-Install v0.1.1\n', encoding='utf-8')
+        (esp_tree / 'live/FOLIO_NETINST').write_text('HP Elite Folio Net-Install v0.1.2\n', encoding='utf-8')
+        (esp_tree / '.disk/info').write_text('Debian 13 ARM64 HP Elite Folio Net-Install v0.1.2\n', encoding='utf-8')
         print('  SquashFS size: %.1f MiB' % (sqfs.stat().st_size / 1048576))
 
         print('[4/5] Staging grub.cfg (3x), DTB, fallback .deb, firmware & Windows fallback helper...', flush=True)

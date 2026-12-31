@@ -16,6 +16,17 @@ case "$1" in
             chmod 0644 /var/lib/sddm/.config/kwinoutputconfig.json
         fi
 
+        if [ -d /usr/share/sddm/themes/debian-breeze ]; then
+            mkdir -p /etc/sddm.conf.d
+            printf '[Theme]\nCurrent=debian-breeze\n' > /etc/sddm.conf.d/20-folio-theme.conf
+        elif [ -d /usr/share/sddm/themes/breeze ]; then
+            mkdir -p /etc/sddm.conf.d
+            printf '[Theme]\nCurrent=breeze\n' > /etc/sddm.conf.d/20-folio-theme.conf
+        fi
+        if command -v udevadm >/dev/null 2>&1 && [ -z "${DPKG_ROOT:-}" ]; then
+            udevadm control --reload-rules 2>/dev/null || true
+        fi
+
         if [ ! -f /lib/firmware/qcom/hp/elite-folio/qcdxkmsuc8180.mbn ]; then
             echo "NOTE: Run 'sudo folio-extract-firmware' to extract qcdxkmsuc8180.mbn (Adreno 680 ZAP shader) read-only from your Windows partition."
         fi

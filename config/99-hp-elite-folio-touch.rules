@@ -1,0 +1,3 @@
+# Rotate Wacom HID 497A Finger touchscreen 180 degrees to match the 180-degree rotated eDP panel.
+# Matches ONLY the Finger touchscreen so Wacom HID 497A Pen remains untouched.
+ACTION=="add|change", SUBSYSTEM=="input", ATTRS{name}=="Wacom HID 497A Finger", ENV{LIBINPUT_CALIBRATION_MATRIX}="-1 0 1 0 -1 1"

@@ -8,3 +8,5 @@
 /etc/xdg/kcminputrc
 /etc/sddm.conf.d/50-hp-elite-folio.conf
 /etc/X11/xorg.conf.d/25-hp-elite-folio.conf
+/etc/NetworkManager/conf.d/90-folio-wifi-powersave-off.conf
+/etc/udev/rules.d/99-hp-elite-folio-touch.rules

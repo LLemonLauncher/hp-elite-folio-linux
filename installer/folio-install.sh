@@ -63,7 +63,7 @@ sync_clock_http() {
     # With acpi=off the RTC is not initialized, so the system clock can be months
     # behind (breaking HTTPS/TLS cert checks). Sync UTC clock from plain HTTP Date header.
     local http_date
-    http_date="$(curl -fsI --connect-timeout 6 http://deb.debian.org/debian/ 2>>"$LOG_FILE" \
+    http_date="$(curl -4 -fsI --connect-timeout 6 http://deb.debian.org/debian/ 2>>"$LOG_FILE" \
         | awk -F': ' 'tolower($1)=="date"{sub(/\r$/,"",$2); print $2; exit}' || true)"
     if [ -n "$http_date" ]; then
         if date -u -s "$http_date" >>"$LOG_FILE" 2>&1; then
@@ -77,9 +77,9 @@ sync_clock_http() {
 check_online() {
     ensure_dns
     # First test plain HTTP (works even if clock is wrong), then sync clock & verify HTTPS
-    if curl -fsI --connect-timeout 5 http://deb.debian.org/debian/ >/dev/null 2>>"$LOG_FILE"; then
+    if curl -4 -fsI --connect-timeout 5 http://deb.debian.org/debian/ >/dev/null 2>>"$LOG_FILE" || curl -fsI --connect-timeout 5 http://deb.debian.org/debian/ >/dev/null 2>>"$LOG_FILE"; then
         sync_clock_http || true
-        if curl -fsI --connect-timeout 6 https://deb.debian.org/debian/ >/dev/null 2>>"$LOG_FILE"; then
+        if curl -4 -fsI --connect-timeout 6 https://deb.debian.org/debian/ >/dev/null 2>>"$LOG_FILE" || curl -fsI --connect-timeout 6 https://deb.debian.org/debian/ >/dev/null 2>>"$LOG_FILE"; then
             return 0
         fi
     fi
@@ -368,14 +368,26 @@ for m in dev dev/pts proc sys run; do
 done
 cp -f /etc/resolv.conf "$TARGET/etc/resolv.conf" 2>/dev/null || true
 
-echo "[5/7] Installing kernel, firmware, time sync, signed UEFI GRUB, and desktop packages..."
-PKGS="linux-image-arm64 initramfs-tools grub-efi-arm64 grub-efi-arm64-signed shim-signed efibootmgr firmware-qcom-soc firmware-atheros network-manager systemd-timesyncd sudo locales console-setup keyboard-configuration openssh-server curl ca-certificates dbus-user-session"
-if [ "$DESKTOP" = "kde" ]; then
-    PKGS="$PKGS kde-plasma-desktop sddm kwin-wayland qt6-wayland layer-shell-qt plasma-nm konsole dolphin kscreen powerdevil"
-fi
+echo "[5/7] Installing kernel, firmware, Wi-Fi stack, signed UEFI GRUB, and desktop packages..."
+mkdir -p "$TARGET/etc/apt/apt.conf.d"
+cat > "$TARGET/etc/apt/apt.conf.d/99folio-installer-net" <<'EOF'
+Acquire::ForceIPv4 "true";
+Acquire::Retries "5";
+Acquire::http::Timeout "30";
+EOF
 
+BASE_PKGS="linux-image-arm64 initramfs-tools grub-efi-arm64 grub-efi-arm64-signed shim-signed efibootmgr firmware-qcom-soc firmware-misc-nonfree firmware-atheros network-manager wpasupplicant wireless-regdb rfkill systemd-timesyncd sudo locales console-setup keyboard-configuration openssh-server curl ca-certificates dbus-user-session"
 DEBIAN_FRONTEND=noninteractive chroot "$TARGET" apt-get update
-DEBIAN_FRONTEND=noninteractive chroot "$TARGET" apt-get install -y --no-install-recommends $PKGS
+DEBIAN_FRONTEND=noninteractive chroot "$TARGET" apt-get install -y --no-install-recommends $BASE_PKGS
+
+if [ "$DESKTOP" = "kde" ]; then
+    echo "  Installing full KDE Plasma desktop (kde-standard, Discover, Breeze SDDM, Mesa, Firefox)..."
+    KDE_PKGS="kde-standard sddm plasma-discover plasma-nm kwin-wayland qt6-wayland layer-shell-qt kscreen powerdevil libgl1-mesa-dri mesa-vulkan-drivers firefox-esr"
+    DEBIAN_FRONTEND=noninteractive chroot "$TARGET" apt-get install -y $KDE_PKGS
+    DEBIAN_FRONTEND=noninteractive chroot "$TARGET" apt-get install -y sddm-theme-debian-breeze \
+        || DEBIAN_FRONTEND=noninteractive chroot "$TARGET" apt-get install -y sddm-theme-breeze \
+        || true
+fi
 
 chroot "$TARGET" /bin/bash -e <<CHROOT_CFG
 ln -sf "/usr/share/zoneinfo/${TZ}" /etc/localtime
@@ -398,8 +410,8 @@ CHROOT_CFG
 
 echo "[6/7] Installing hp-elite-folio-support (GitHub latest -> USB pool -> bundled SquashFS)..."
 DEB_DST="$TARGET/tmp/hp-elite-folio-support.deb"
-DEB_URL="$(curl -fsSL "https://api.github.com/repos/${GITHUB_REPO}/releases/latest" 2>/dev/null | grep -oE 'https://[^"]+hp-elite-folio-support_[^"]+_arm64\.deb' | head -n1 || true)"
-if [ -n "$DEB_URL" ] && curl -fSL --retry 3 -o "$DEB_DST" "$DEB_URL"; then
+DEB_URL="$(curl -4 -fsSL --connect-timeout 10 "https://api.github.com/repos/${GITHUB_REPO}/releases/latest" 2>/dev/null | grep -oE 'https://[^"]+hp-elite-folio-support_[^"]+_arm64\.deb' | head -n1 || true)"
+if [ -n "$DEB_URL" ] && curl -4 -fSL --connect-timeout 15 --retry 3 -o "$DEB_DST" "$DEB_URL"; then
     echo "  Downloaded latest release: $DEB_URL"
 elif ls "${MEDIA_DIR}"/pool/hp-elite-folio-support_*_arm64.deb >/dev/null 2>&1; then
     cp "$(ls "${MEDIA_DIR}"/pool/hp-elite-folio-support_*_arm64.deb | head -n1)" "$DEB_DST"
@@ -414,6 +426,13 @@ fi
 DEBIAN_FRONTEND=noninteractive chroot "$TARGET" apt-get install -y /tmp/hp-elite-folio-support.deb
 rm -f "$DEB_DST"
 
+# Propagate any /etc/skel/.config defaults installed by hp-elite-folio-support to the new user
+if [ -d "$TARGET/etc/skel/.config" ]; then
+    mkdir -p "$TARGET/home/${USERNAME}/.config"
+    cp -rn "$TARGET/etc/skel/.config/." "$TARGET/home/${USERNAME}/.config/" 2>/dev/null || true
+    chroot "$TARGET" chown -R "${USERNAME}:${USERNAME}" "/home/${USERNAME}/.config"
+fi
+
 echo "[7/7] Installing verified HP GPU + Wi-Fi firmware & UEFI GRUB..."
 if [ -s /lib/firmware/qcom/hp/elite-folio/qcdxkmsuc8180.mbn ]; then
     mkdir -p "$TARGET/lib/firmware/qcom/hp/elite-folio"
@@ -425,6 +444,7 @@ if [ -s /lib/firmware/ath11k/QCA6390/hw2.0/board.bin ]; then
 fi
 chroot "$TARGET" /usr/sbin/folio-extract-firmware || true
 
+rm -f "$TARGET/etc/apt/apt.conf.d/99folio-installer-net"
 chroot "$TARGET" grub-install --target=arm64-efi --efi-directory=/boot/efi --bootloader-id=debian --removable --no-nvram
 chroot "$TARGET" update-initramfs -u -k all
 chroot "$TARGET" update-grub
