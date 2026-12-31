@@ -44,7 +44,14 @@ files (~72 KB total) from your own Windows installation on the HP Elite Folio:
 - **`board.bin`** — QCA6390 Wi-Fi board data (`57,900` bytes, SHA-256: `c86f545b3fd0bad27e06a80880ec031a82b5175bbd3b056eb1cfebe2f6321d22`)
 - **`qcdxkmsuc8180.mbn`** — Adreno 680 GPU ZAP shader (`14,240` bytes, SHA-256: `02dae5367e3dd77690db5a7181e1fe808b078da1afdd04825a10a29222a0fc5a`)
 
-**Easiest method (1-click, no Administrator rights required):**
+**Easiest method (PowerShell one-liner, no Administrator rights required):**
+Open PowerShell in Windows on your HP Elite Folio and run:
+
+    irm https://raw.githubusercontent.com/LLemonLauncher/hp-elite-folio-linux/main/scripts/copy-firmware-from-windows.ps1 | iex
+
+It extracts both verified files into `hp-elite-folio-firmware\` in your current folder and prints their exact paths.
+
+**Alternative (offline / 1-click ZIP):**
 1. Boot your HP Elite Folio into **Windows**.
 2. Download this repository as a ZIP (or download `scripts/EXTRACT_FIRMWARE.bat` and `scripts/copy-firmware-from-windows.ps1` into the same folder).
 3. Double-click **`EXTRACT_FIRMWARE.bat`** and wait ~10 seconds for **`SUCCESS!`**.
