@@ -18,8 +18,8 @@ all: deb
 
 $(BUILD)/linux-6.12/arch/arm64/boot/dts/qcom/sc8180x.dtsi:
 	@mkdir -p $(BUILD)
-	git clone --depth=1 --filter=blob:none --sparse --branch v6.12 https://github.com/torvalds/linux.git $(BUILD)/linux-6.12
-	git -C $(BUILD)/linux-6.12 sparse-checkout set arch/arm64/boot/dts/qcom/sc8180x.dtsi include/dt-bindings
+	[ -d $(BUILD)/linux-6.12/.git ] || git clone --depth=1 --filter=blob:none --sparse --branch v6.12 https://github.com/torvalds/linux.git $(BUILD)/linux-6.12
+	git -C $(BUILD)/linux-6.12 sparse-checkout set arch/arm64/boot/dts/qcom include/dt-bindings
 
 dtb: $(DTB_OUT)
 

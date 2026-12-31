@@ -11,11 +11,13 @@ $WifiSha  = 'c86f545b3fd0bad27e06a80880ec031a82b5175bbd3b056eb1cfebe2f6321d22'
 $WifiSize = 57900
 
 # If executed as a file (e.g. on FOLIO_FW USB), save next to the script in .\firmware
-# If pasted into PowerShell or run via `irm ... | iex`, save in .\hp-elite-folio-firmware
+# If pasted into PowerShell or run via `irm ... | iex`, save on the user's Desktop\hp-elite-folio-firmware
 if ($PSScriptRoot) {
     $DestDir = Join-Path $PSScriptRoot 'firmware'
 } else {
-    $DestDir = Join-Path (Get-Location).Path 'hp-elite-folio-firmware'
+    $DesktopDir = [Environment]::GetFolderPath('Desktop')
+    if (-not $DesktopDir) { $DesktopDir = (Get-Location).Path }
+    $DestDir = Join-Path $DesktopDir 'hp-elite-folio-firmware'
 }
 
 if (-not (Test-Path $DestDir)) {

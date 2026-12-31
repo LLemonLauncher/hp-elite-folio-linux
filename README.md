@@ -49,7 +49,7 @@ Open PowerShell in Windows on your HP Elite Folio and run:
 
     irm https://raw.githubusercontent.com/LLemonLauncher/hp-elite-folio-linux/main/scripts/copy-firmware-from-windows.ps1 | iex
 
-It extracts both verified files into `hp-elite-folio-firmware\` in your current folder and prints their exact paths.
+It extracts both verified files into `hp-elite-folio-firmware\` on your Desktop and prints their exact paths.
 
 **Alternative (offline / 1-click ZIP):**
 1. Boot your HP Elite Folio into **Windows**.
