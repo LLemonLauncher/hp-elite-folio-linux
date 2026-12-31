@@ -5,7 +5,8 @@ set -euo pipefail
 
 export TERM="${TERM:-linux}"
 GITHUB_REPO="LLemonLauncher/hp-elite-folio-linux"
-MEDIA_DIR="/run/folio-installer-media"
+MEDIA_DIR="/mnt/folio-installer-media"
+FALLBACK_DEB_DIR="/usr/local/share/folio-installer"
 TARGET="/target"
 LOG_FILE="/tmp/folio-install.log"
 
@@ -27,9 +28,74 @@ cleanup_target() {
 trap cleanup_target EXIT
 
 die_box() {
+    # Restore real console TTY before launching whiptail / recovery shell so:
+    # 1) tee -a "$LOG_FILE" closes cleanly (no infinite loop when running `cat $LOG_FILE`)
+    # 2) bash starts interactively with a proper prompt
+    if [ -c /dev/tty0 ]; then
+        exec </dev/tty0 >/dev/tty0 2>&1
+    elif [ -c /dev/console ]; then
+        exec </dev/console >/dev/console 2>&1
+    fi
     clear
     whiptail --title "Installation Error" --msgbox "$1\n\nLog saved at: $LOG_FILE\nPress OK to drop to a recovery shell." 14 74 || true
-    exec /bin/bash
+    clear
+    echo "========================================================================"
+    echo "  Recovery Shell — view log with:  less $LOG_FILE"
+    echo "  or last 40 lines:                tail -n 40 $LOG_FILE"
+    echo "  Restart installer:               /usr/local/sbin/folio-install"
+    echo "========================================================================"
+    exec /bin/bash -i
+}
+
+ensure_dns() {
+    # Fix missing, empty, broken-symlink, or systemd-resolved stub resolv.conf
+    if [ -L /etc/resolv.conf ] && [ ! -e /etc/resolv.conf ]; then
+        rm -f /etc/resolv.conf
+    fi
+    if [ ! -s /etc/resolv.conf ] || ! grep -qE '^nameserver[[:space:]]+[0-9]' /etc/resolv.conf 2>/dev/null || grep -qE '^nameserver[[:space:]]+127\.' /etc/resolv.conf 2>/dev/null; then
+        rm -f /etc/resolv.conf
+        printf 'nameserver 1.1.1.1\nnameserver 9.9.9.9\n' > /etc/resolv.conf
+        echo "[net] Wrote fallback /etc/resolv.conf (1.1.1.1, 9.9.9.9)" >>"$LOG_FILE"
+    fi
+}
+
+sync_clock_http() {
+    # With acpi=off the RTC is not initialized, so the system clock can be months
+    # behind (breaking HTTPS/TLS cert checks). Sync UTC clock from plain HTTP Date header.
+    local http_date
+    http_date="$(curl -fsI --connect-timeout 6 http://deb.debian.org/debian/ 2>>"$LOG_FILE" \
+        | awk -F': ' 'tolower($1)=="date"{sub(/\r$/,"",$2); print $2; exit}' || true)"
+    if [ -n "$http_date" ]; then
+        if date -u -s "$http_date" >>"$LOG_FILE" 2>&1; then
+            echo "[time] Synced system clock via HTTP Date: $(date -u)" >>"$LOG_FILE"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+check_online() {
+    ensure_dns
+    # First test plain HTTP (works even if clock is wrong), then sync clock & verify HTTPS
+    if curl -fsI --connect-timeout 5 http://deb.debian.org/debian/ >/dev/null 2>>"$LOG_FILE"; then
+        sync_clock_http || true
+        if curl -fsI --connect-timeout 6 https://deb.debian.org/debian/ >/dev/null 2>>"$LOG_FILE"; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
+wait_for_online() {
+    local tries="${1:-5}"
+    local i
+    for i in $(seq 1 "$tries"); do
+        if check_online; then
+            return 0
+        fi
+        sleep 2
+    done
+    return 1
 }
 
 # Wait briefly for udev / NVMe / PCIe probing to settle before showing UI
@@ -40,7 +106,7 @@ for m in nvme phy_qcom_qmp_pcie sbs_battery qcom_tsens ntfs3; do
 done
 udevadm settle --timeout=10 2>/dev/null || true
 
-# Extract HP board-specific Wi-Fi BDF (board.bin) & GPU ZAP shader from FOLIO_FW / Windows NTFS
+# Extract HP board-specific Wi-Fi BDF (board.bin) & GPU ZAP shader (if not already baked in)
 if [ -x /usr/local/sbin/folio-extract-firmware ]; then
     /usr/local/sbin/folio-extract-firmware >>"$LOG_FILE" 2>&1 || true
 fi
@@ -69,24 +135,25 @@ whiptail --title "HP Elite Folio - Debian 13 ARM64 Net-Installer" --msgbox \
 "Welcome to the HP Elite Folio Debian 13 (Trixie) ARM64 Net-Installer!
 
 This installer will:
-  1. Connect to your Wi-Fi network
+  1. Connect to your Wi-Fi network & sync the system clock
   2. Partition and format your chosen target drive (USB stick or NVMe SSD)
-  3. Download and install Debian 13 ARM64 + KDE Plasma (Wayland)
-  4. Install hp-elite-folio-support from GitHub and configure your
-     Adreno 680 GPU & QCA6390 Wi-Fi firmware automatically
+  3. Download and install Debian 13 ARM64 + Desktop Environment
+  4. Install hp-elite-folio-support and configure your Adreno 680 GPU
+     & QCA6390 Wi-Fi firmware automatically
 
 Tip: If a second USB-C stick is not detected, unplug it, flip the
 USB-C connector 180 degrees, and plug it back in." 19 76
 
-# 2. Wi-Fi / Network check
-while ! curl -fsI --connect-timeout 5 https://deb.debian.org/debian/ >/dev/null 2>&1; do
+# 2. Step 1/4: Wi-Fi / Network setup (only prompt if not already online)
+FIRST_NET_PROMPT=1
+while ! check_online; do
     clear
     if ! ls -d /sys/class/net/wl* >/dev/null 2>&1 && ! ls -d /sys/class/net/en* /sys/class/net/eth* >/dev/null 2>&1; then
-        FW_CHOICE=$(whiptail --title "Action Required: Extract HP Firmware from Windows" --menu \
-"No Wi-Fi adapter was detected (Windows BitLocker blocks Linux from
-reading the HP Wi-Fi & GPU firmware automatically).
+        FW_CHOICE=$(whiptail --title "Action Required: HP Wi-Fi Firmware Missing" --menu \
+"No Wi-Fi adapter was detected (board.bin was not included during image
+build, and Windows BitLocker blocks reading it automatically).
 
-One-time 30-second setup in Windows (no Admin rights required):
+One-time 30-second fix in Windows (no Admin rights required):
   1. Reboot into Windows on this HP Elite Folio.
   2. Plug in this USB stick and open drive 'FOLIO_FW' in Explorer.
   3. Double-click 'EXTRACT_FIRMWARE.bat' and wait for SUCCESS.
@@ -98,34 +165,52 @@ Alternative: Plug in an Android phone (USB Tethering) or USB-Ethernet." 20 76 3 
             "SHELL"  "Drop to a root shell (advanced)" 3>&1 1>&2 2>&3) || FW_CHOICE="SHELL"
         case "$FW_CHOICE" in
             REBOOT) reboot; sleep 5 ;;
-            SHELL)  clear; exec /bin/bash ;;
+            SHELL)  clear; exec /bin/bash -i ;;
             RETRY)  ;;
         esac
-    else
-        whiptail --title "Step 1/4: Wi-Fi Connection" --msgbox \
-"No internet connection detected yet.
+    elif [ "$FIRST_NET_PROMPT" -eq 1 ]; then
+        FIRST_NET_PROMPT=0
+        whiptail --title "Step 1/4: Connect to Wi-Fi" --msgbox \
+"Next, the Wi-Fi selector (nmtui) will open.
 
-Next, the Wi-Fi selector (nmtui) will open.
-Select your Wi-Fi network, enter the password, and press Back/Quit." 12 72
+1. Select your Wi-Fi network and press Enter.
+2. Enter your Wi-Fi password and wait for the '*' next to the network.
+3. Press Escape or select <Quit> to continue the installation." 13 74
     fi
+
     nmcli device wifi rescan 2>/dev/null || true
     sleep 1
     clear
     nmtui-connect || true
-    sleep 2
-    if ! curl -fsI --connect-timeout 6 https://deb.debian.org/debian/ >/dev/null 2>&1; then
+
+    clear
+    echo "Verifying internet connection and syncing system clock..."
+    if ! wait_for_online 6; then
+        LAST_ERR="$(tail -n 3 "$LOG_FILE" 2>/dev/null | tr '\n' ' ' | cut -c1-160 || true)"
         clear
-        if ! whiptail --title "Still Offline" --yesno "Still cannot reach deb.debian.org.\n\nRetry Wi-Fi / network setup?" 10 62; then
+        if ! whiptail --title "Network Check Failed" --yesno \
+"Could not reach https://deb.debian.org/debian/ yet.
+
+Clock (UTC): $(date -u '+%Y-%m-%d %H:%M:%S')
+Last message: ${LAST_ERR:-none}
+
+Retry Wi-Fi / network setup?" 14 72; then
             die_box "Internet access is required for Net-Install."
         fi
     fi
 done
 
 # 3. Detect installer's own disk so we NEVER offer it as a target
-INST_PART="$(findmnt -nro SOURCE "$MEDIA_DIR" 2>/dev/null || true)"
+INST_PART="$(findmnt -nro SOURCE "$MEDIA_DIR" 2>/dev/null || findmnt -nro SOURCE /run/folio-installer-media 2>/dev/null || true)"
 INST_DISK=""
 if [ -n "$INST_PART" ]; then
     INST_DISK="/dev/$(lsblk -no PKNAME "$INST_PART" 2>/dev/null | head -n1)"
+fi
+if [ -z "$INST_DISK" ] || [ "$INST_DISK" = "/dev/" ]; then
+    INST_PART="$(lsblk -nrpo NAME,LABEL 2>/dev/null | awk '$2=="FOLIO_INST"{print $1; exit}' || true)"
+    if [ -n "$INST_PART" ]; then
+        INST_DISK="/dev/$(lsblk -no PKNAME "$INST_PART" 2>/dev/null | head -n1)"
+    fi
 fi
 
 while true; do
@@ -283,8 +368,8 @@ for m in dev dev/pts proc sys run; do
 done
 cp -f /etc/resolv.conf "$TARGET/etc/resolv.conf" 2>/dev/null || true
 
-echo "[5/7] Installing kernel, firmware, signed UEFI GRUB, and desktop packages..."
-PKGS="linux-image-arm64 initramfs-tools grub-efi-arm64 grub-efi-arm64-signed shim-signed efibootmgr firmware-qcom-soc firmware-atheros network-manager sudo locales console-setup keyboard-configuration openssh-server curl ca-certificates dbus-user-session"
+echo "[5/7] Installing kernel, firmware, time sync, signed UEFI GRUB, and desktop packages..."
+PKGS="linux-image-arm64 initramfs-tools grub-efi-arm64 grub-efi-arm64-signed shim-signed efibootmgr firmware-qcom-soc firmware-atheros network-manager systemd-timesyncd sudo locales console-setup keyboard-configuration openssh-server curl ca-certificates dbus-user-session"
 if [ "$DESKTOP" = "kde" ]; then
     PKGS="$PKGS kde-plasma-desktop sddm kwin-wayland qt6-wayland layer-shell-qt plasma-nm konsole dolphin kscreen powerdevil"
 fi
@@ -307,18 +392,21 @@ BACKSPACE="guess"
 KBD
 useradd -m -s /bin/bash -G sudo,netdev,video,render,input "${USERNAME}"
 echo "${USERNAME}:${PASS1}" | chpasswd
-systemctl enable NetworkManager ssh || true
+systemctl enable NetworkManager systemd-timesyncd ssh || true
 [ "${DESKTOP}" = "kde" ] && systemctl enable sddm || true
 CHROOT_CFG
 
-echo "[6/7] Downloading & installing hp-elite-folio-support from GitHub (${GITHUB_REPO})..."
+echo "[6/7] Installing hp-elite-folio-support (GitHub latest -> USB pool -> bundled SquashFS)..."
 DEB_DST="$TARGET/tmp/hp-elite-folio-support.deb"
-DEB_URL="$(curl -fsSL "https://api.github.com/repos/${GITHUB_REPO}/releases/latest" | grep -oE 'https://[^"]+hp-elite-folio-support_[^"]+_arm64\.deb' | head -n1 || true)"
+DEB_URL="$(curl -fsSL "https://api.github.com/repos/${GITHUB_REPO}/releases/latest" 2>/dev/null | grep -oE 'https://[^"]+hp-elite-folio-support_[^"]+_arm64\.deb' | head -n1 || true)"
 if [ -n "$DEB_URL" ] && curl -fSL --retry 3 -o "$DEB_DST" "$DEB_URL"; then
     echo "  Downloaded latest release: $DEB_URL"
 elif ls "${MEDIA_DIR}"/pool/hp-elite-folio-support_*_arm64.deb >/dev/null 2>&1; then
     cp "$(ls "${MEDIA_DIR}"/pool/hp-elite-folio-support_*_arm64.deb | head -n1)" "$DEB_DST"
     echo "  Using bundled fallback package from installer USB stick."
+elif ls "${FALLBACK_DEB_DIR}"/hp-elite-folio-support_*_arm64.deb >/dev/null 2>&1; then
+    cp "$(ls "${FALLBACK_DEB_DIR}"/hp-elite-folio-support_*_arm64.deb | head -n1)" "$DEB_DST"
+    echo "  Using bundled fallback package from live installer image."
 else
     die_box "Could not download hp-elite-folio-support .deb from GitHub and no local fallback was found."
 fi
@@ -351,6 +439,10 @@ mkdir -p "$TARGET/boot/efi/EFI/BOOT"
 sync
 umount -R "$TARGET"
 
+# Restore real console TTY before final whiptail dialog
+if [ -c /dev/tty0 ]; then
+    exec </dev/tty0 >/dev/tty0 2>&1
+fi
 clear
 whiptail --title "Installation Complete!" --msgbox \
 "Debian 13 ARM64 + HP Elite Folio Support has been installed on:

@@ -102,7 +102,7 @@ if [ "$#" -ge 1 ]; then
 fi
 
 # 2. Check /firmware on the live installer media (FOLIO_INST)
-for mdir in /run/folio-installer-media/firmware /run/folio-installer-media; do
+for mdir in /mnt/folio-installer-media/firmware /mnt/folio-installer-media /run/folio-installer-media/firmware /run/folio-installer-media; do
     if [ -d "$mdir" ]; then
         install_user_staged "$mdir"
         have_files && exit 0

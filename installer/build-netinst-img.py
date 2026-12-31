@@ -51,7 +51,7 @@ LIVE_PACKAGES = [
     'systemd-sysv', 'udev', 'kmod', 'dbus', 'busybox-static',
     'linux-image-arm64', 'shim-signed', 'grub-efi-arm64-signed',
     'firmware-atheros', 'firmware-qcom-soc', 'wireless-regdb', 'rfkill',
-    'network-manager', 'wpasupplicant',
+    'network-manager', 'wpasupplicant', 'systemd-timesyncd',
     'debootstrap', 'debian-archive-keyring', 'gpgv', 'xz-utils', 'zstd',
     'whiptail', 'parted', 'gdisk', 'dosfstools', 'e2fsprogs',
     'util-linux', 'mount', 'curl', 'ca-certificates', 'iproute2', 'iputils-ping',
@@ -144,8 +144,8 @@ $BB mount -t overlay overlay -o lowerdir=/ro,upperdir=/rw/upper,workdir=/rw/work
     while true; do $BB sleep 60; done
 }
 
-$BB mkdir -p /newroot/run/folio-installer-media
-$BB mount --move /media /newroot/run/folio-installer-media 2>/dev/null || true
+$BB mkdir -p /newroot/mnt/folio-installer-media
+$BB mount --move /media /newroot/mnt/folio-installer-media 2>/dev/null || true
 $BB mount --move /dev /newroot/dev 2>/dev/null || $BB umount /dev 2>/dev/null
 $BB mount --move /proc /newroot/proc 2>/dev/null || $BB umount /proc 2>/dev/null
 $BB mount --move /sys /newroot/sys 2>/dev/null || $BB umount /sys 2>/dev/null
@@ -427,7 +427,7 @@ def stage_signed_uefi_bootchain(rootfs_dir, esp_tree):
     ))
 
 
-def customize_live_rootfs(rootfs_dir, wifi_fw=None, gpu_fw=None):
+def customize_live_rootfs(rootfs_dir, wifi_fw=None, gpu_fw=None, fallback_deb=None):
     # 1. Keep ONLY the firmware needed by HP Elite Folio (QCA6390 + regulatory.db + Adreno a6* firmware)
     fw_root = rootfs_dir / 'usr/lib/firmware'
     if not fw_root.is_dir():
@@ -484,6 +484,17 @@ def customize_live_rootfs(rootfs_dir, wifi_fw=None, gpu_fw=None):
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO_ROOT / src_rel, dst)
         os.chmod(dst, 0o755)
+
+    if fallback_deb is not None and fallback_deb.is_file():
+        fb_dst = rootfs_dir / 'usr/local/share/folio-installer' / fallback_deb.name
+        fb_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(fallback_deb, fb_dst)
+        os.chmod(fb_dst, 0o644)
+
+    # Remove any stale /etc/resolv.conf inherited from the build host so NetworkManager manages DNS
+    resolv = rootfs_dir / 'etc/resolv.conf'
+    if resolv.exists() or resolv.is_symlink():
+        resolv.unlink()
 
     (rootfs_dir / 'etc/hostname').write_text('folio-installer\n', encoding='utf-8')
     mods_txt = (REPO_ROOT / 'config/modules-load.conf').read_text(encoding='utf-8')
@@ -571,11 +582,11 @@ def main():
         print('  Kernel: %s | Initrd: %.1f MiB (%d modules)' % (kver, len(initrd_bytes) / 1048576, n_mods))
 
         print('[3/5] Customizing live rootfs (including bundled firmware) and compressing filesystem.squashfs...', flush=True)
-        customize_live_rootfs(rootfs, wifi_fw=wifi_fw, gpu_fw=gpu_fw)
+        customize_live_rootfs(rootfs, wifi_fw=wifi_fw, gpu_fw=gpu_fw, fallback_deb=(fallback_debs[-1] if fallback_debs else None))
         sqfs = esp_tree / 'live/filesystem.squashfs'
         sp.run(['mksquashfs', str(rootfs), str(sqfs), '-comp', 'xz', '-b', '256K', '-noappend'], check=True)
-        (esp_tree / 'live/FOLIO_NETINST').write_text('HP Elite Folio Net-Install v0.1.0\n', encoding='utf-8')
-        (esp_tree / '.disk/info').write_text('Debian 13 ARM64 HP Elite Folio Net-Install v0.1.0\n', encoding='utf-8')
+        (esp_tree / 'live/FOLIO_NETINST').write_text('HP Elite Folio Net-Install v0.1.1\n', encoding='utf-8')
+        (esp_tree / '.disk/info').write_text('Debian 13 ARM64 HP Elite Folio Net-Install v0.1.1\n', encoding='utf-8')
         print('  SquashFS size: %.1f MiB' % (sqfs.stat().st_size / 1048576))
 
         print('[4/5] Staging grub.cfg (3x), DTB, fallback .deb, firmware & Windows fallback helper...', flush=True)
